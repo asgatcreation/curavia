@@ -322,10 +322,23 @@ SPECTACULAR_SETTINGS = {
 
 REDIS_URL = env("REDIS_URL", "redis://localhost:6379/0")
 
+#: Has to outlast the blocking pop it is waiting on. channels_redis waits on
+#: BZPOPMIN for its own ``brpop_timeout`` (5 seconds) for the next message,
+#: and redis-py 8 changed ``socket_timeout`` from ``None`` to a default of 5.
+#: Left at the default the socket read expires at the same moment as every
+#: blocking pop, so each consumer raises ``TimeoutError`` about five seconds
+#: after connecting and the websocket drops - then reconnects, and drops
+#: again, for as long as the screen is open. Nothing logs it as a
+#: misconfiguration: the board simply flickers between Live and Not
+#: connected, and no broadcast is ever delivered.
+CHANNEL_LAYER_READ_TIMEOUT = 15
+
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [REDIS_URL]},
+        "CONFIG": {
+            "hosts": [{"address": REDIS_URL, "socket_timeout": CHANNEL_LAYER_READ_TIMEOUT}],
+        },
     }
 }
 
