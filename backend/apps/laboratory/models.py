@@ -748,13 +748,19 @@ class RequestStatus(models.TextChoices):
     watch. The difference is still visible - the request counts its
     rejections, and the worklist says so.
 
-    Results, verification and release are added in 7c.
+    ``RESULTED`` is still an open job, and ``VERIFIED`` is not. That is the
+    whole point of the split: numbers exist but nobody has stood behind them
+    yet, so the test is off the bench and onto the supervisor's screen
+    rather than finished. A ward ringing up about a resulted test is asking
+    a fair question.
     """
 
     AWAITING_COLLECTION = "awaiting", _("Waiting for the sample")
     COLLECTED = "collected", _("Sample taken")
     RECEIVED = "received", _("At the laboratory")
     IN_PROGRESS = "in_progress", _("Being done")
+    RESULTED = "resulted", _("Results entered, waiting to be checked")
+    VERIFIED = "verified", _("Checked and released")
     CANCELLED = "cancelled", _("Cancelled")
 
 
@@ -764,6 +770,7 @@ OPEN_REQUEST_STATUSES = (
     RequestStatus.COLLECTED,
     RequestStatus.RECEIVED,
     RequestStatus.IN_PROGRESS,
+    RequestStatus.RESULTED,
 )
 
 
@@ -876,3 +883,118 @@ class LabRequest(BranchScoped):
         if not self.is_overdue(now=now):
             return 0
         return int(((now or timezone.now()) - self.due_at).total_seconds() // 60)
+
+
+class Result(BranchScoped):
+    """
+    One analyte, one number, and what that number meant at the time.
+
+    The reference band is **copied onto the row**, not looked up when the
+    report is read. A supervisor may legitimately correct a range next month
+    — a hospital that has just bought a different analyser has to — and a
+    report reprinted after that correction would otherwise flag yesterday's
+    haemoglobin against today's rule. A released result has to keep saying
+    what it said when a doctor acted on it, so the band, the critical
+    thresholds and the printed label all travel with the result.
+
+    ``applied_range`` still points at the row it was copied from, for the
+    supervisor asking "which band did this use", and is allowed to go null
+    if that band is later deleted. The copy is the truth; the link is a
+    convenience.
+
+    Numeric and text values live in separate columns rather than one text
+    column, because every range comparison, delta check and graph over time
+    is arithmetic, and a number kept as text is a number that sorts "10"
+    before "9".
+    """
+
+    request = models.ForeignKey(
+        LabRequest,
+        on_delete=models.CASCADE,
+        related_name="results",
+    )
+    analyte = models.ForeignKey(
+        Analyte,
+        on_delete=models.PROTECT,
+        related_name="results",
+    )
+    patient = models.ForeignKey(
+        "patients.Patient",
+        on_delete=models.CASCADE,
+        related_name="lab_results",
+    )
+
+    value_numeric = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    value_text = models.CharField(max_length=300, blank=True)
+
+    #: One of ``ranges.Level``. Not a TextChoices on the model: the levels
+    #: are a property of the flagging rules in ``ranges.py``, and duplicating
+    #: them here would let the two drift apart silently.
+    flag_level = models.CharField(max_length=16, db_index=True)
+    flag_marker = models.CharField(max_length=4, blank=True)
+
+    applied_range = models.ForeignKey(
+        ReferenceRange,
+        on_delete=models.SET_NULL,
+        related_name="results",
+        null=True,
+        blank=True,
+    )
+    #: The copy. See the class docstring.
+    range_low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    range_high = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    range_critical_low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    range_critical_high = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True
+    )
+    range_label = models.CharField(max_length=160, blank=True)
+    unit = models.CharField(max_length=24, blank=True)
+
+    entered_at = models.DateTimeField(db_index=True)
+    entered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="lab_results_entered",
+        null=True,
+        blank=True,
+    )
+    note = models.CharField(max_length=300, blank=True)
+
+    #: Set when a critical flag addressed the ordering doctor, so a re-entry
+    #: of the same value does not ring the bell twice and the report can say
+    #: that somebody was told.
+    alerted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(BranchScoped.Meta):
+        verbose_name = _("result")
+        ordering = ("analyte__sort_order", "analyte__name")
+        indexes = [
+            models.Index(fields=["organisation", "patient", "-entered_at"]),
+            models.Index(fields=["organisation", "branch", "flag_level"]),
+        ]
+        constraints = [
+            # One row per analyte per request. A correction overwrites it
+            # until the report is released; afterwards 7c-2's amendment
+            # creates a new version rather than editing this one.
+            models.UniqueConstraint(
+                fields=["request", "analyte"],
+                name="result_one_per_analyte_per_request",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.analyte.code}={self.printed_value()}"
+
+    def printed_value(self) -> str:
+        """
+        What the report prints: the number at the analyte's own precision,
+        or the text as entered.
+
+        Precision is the analyte's because it is a property of the method,
+        not of the value: a haemoglobin is reported to one decimal place
+        whether it came back 11.5 or 11.5000.
+        """
+        if self.value_numeric is None:
+            return self.value_text
+        places = self.analyte.decimal_places
+        return f"{self.value_numeric:.{places}f}"

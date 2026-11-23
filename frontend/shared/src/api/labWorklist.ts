@@ -28,6 +28,8 @@ export type RequestStatus =
   | "collected"
   | "received"
   | "in_progress"
+  | "resulted"
+  | "verified"
   | "cancelled";
 
 /** Why a sample was refused. The server requires one from this list. */
@@ -125,6 +127,7 @@ export interface Worklist {
   counts: WorklistCounts;
   may_collect: boolean;
   may_receive: boolean;
+  may_enter_results: boolean;
 }
 
 export interface CollectInput {
@@ -133,6 +136,81 @@ export interface CollectInput {
   note?: string;
   /** The sample this draw replaces, when redrawing after a rejection. */
   replaces?: string;
+}
+
+
+/**
+ * What a value was, once judged against the band that applies to the patient.
+ *
+ * `unknown` is a real answer: the hospital has not set a range covering this
+ * patient, so the number prints with no flag beside it rather than a guessed
+ * one. See the server's `laboratory/ranges.py`.
+ */
+export type FlagLevel =
+  | "normal"
+  | "low"
+  | "high"
+  | "critical_low"
+  | "critical_high"
+  | "abnormal"
+  | "critical"
+  | "unknown";
+
+export const CRITICAL_FLAGS: FlagLevel[] = ["critical_low", "critical_high", "critical"];
+
+export const ABNORMAL_FLAGS: FlagLevel[] = [
+  "low",
+  "high",
+  "abnormal",
+  ...CRITICAL_FLAGS,
+];
+
+export interface LabResult {
+  id: string;
+  analyte: string;
+  analyte_code: string;
+  analyte_name: string;
+  /** Already at the analyte's own precision. Print it, do not reformat it. */
+  value: string;
+  value_numeric: string | null;
+  value_text: string;
+  unit: string;
+  flag_level: FlagLevel;
+  /** "H", "LL", "" - what the report prints in the flag column. */
+  flag_marker: string;
+  range_label: string;
+  note: string;
+  entered_at: string;
+  entered_by_name: string;
+  /** Set when the ordering doctor was told. Null when nobody needed telling. */
+  alerted_at: string | null;
+}
+
+/** One box on the entry form, with the band that applies to this patient. */
+export interface AnalyteForm {
+  id: string;
+  code: string;
+  name: string;
+  value_type: "numeric" | "text" | "coded";
+  unit: string;
+  decimal_places: number;
+  options: string[];
+  range_label: string;
+  sort_order: number;
+  current: string;
+}
+
+export interface ResultForm {
+  request: string;
+  patient_name: string;
+  patient_sex: string;
+  panel_code: string;
+  panel_name: string;
+  accession: string;
+  status: RequestStatus;
+  may_enter: boolean;
+  analytes: AnalyteForm[];
+  results: LabResult[];
 }
 
 export class LabWorklistApi {
@@ -177,6 +255,33 @@ export class LabWorklistApi {
 
   label(sampleId: string): Promise<Blob> {
     return this.client.blob(`/lab/samples/${sampleId}/label.pdf`);
+  }
+
+  /** What to fill in for one test, and what is already filled in. */
+  resultForm(requestId: string): Promise<ResultForm> {
+    return this.client.get<ResultForm>(`/lab/requests/${requestId}/results/`);
+  }
+
+  /**
+   * Save the numbers. `values` maps analyte id to the value as typed.
+   *
+   * Answers with the whole form again, flags and status included, so the
+   * bench sees a critical result marked as one without a second request.
+   */
+  enterResults(
+    requestId: string,
+    values: Record<string, string>,
+    note = "",
+  ): Promise<ResultForm> {
+    return this.client.post<ResultForm>(`/lab/requests/${requestId}/results/enter/`, {
+      values,
+      note,
+    });
+  }
+
+  /** Every result this patient has, newest first, grouped by test. */
+  resultsFor(patientId: string): Promise<ResultForm[]> {
+    return this.client.get<ResultForm[]>(`/lab/patients/${patientId}/results/`);
   }
 }
 

@@ -44,15 +44,20 @@ import {
   useNow,
 } from "@curavia/shared";
 import type {
+  AnalyteForm,
+  FlagLevel,
   LabRequestRow,
+  LabResult,
   LiveState,
   RejectionReason,
+  ResultForm,
   Sample,
   StatusTone,
   Tube,
   Worklist,
 } from "@curavia/shared";
 import {
+  CRITICAL_FLAGS,
   LabWorklistApi,
   LiveConnection,
   REJECTION_REASONS,
@@ -79,6 +84,25 @@ const STATE_LABEL: Record<LiveState, string> = {
   live: "Live",
   connecting: "Connecting…",
   offline: "Not connected",
+};
+
+/**
+ * How a flagged number is drawn.
+ *
+ * `unknown` is neutral and silent, not a warning: it means this hospital has
+ * not set a band covering this patient, and a yellow badge saying so would
+ * read as though something were wrong with the patient rather than with the
+ * catalogue.
+ */
+const FLAG_TONE: Record<FlagLevel, StatusTone> = {
+  normal: "stable",
+  low: "warning",
+  high: "warning",
+  abnormal: "warning",
+  critical_low: "critical",
+  critical_high: "critical",
+  critical: "critical",
+  unknown: "neutral",
 };
 
 const PRIORITY_TONE: Record<string, StatusTone> = {
@@ -114,6 +138,10 @@ export function LabWorklist() {
   const [drawing, setDrawing] = useState<string | null>(null);
   /** The sample being rejected. */
   const [rejecting, setRejecting] = useState<Sample | null>(null);
+  //: The test whose results are being typed. One at a time: the bench
+  //: works a tube at a time, and two open forms would invite a number
+  //: being typed under the wrong patient.
+  const [resulting, setResulting] = useState<LabRequestRow | null>(null);
   const connection = useRef<LiveConnection | null>(null);
   const now = useNow(15_000);
 
@@ -342,7 +370,12 @@ export function LabWorklist() {
           ) : (
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
               {data?.in_laboratory.map((row) => (
-                <BenchRow key={row.id} row={row} />
+                <BenchRow
+                  key={row.id}
+                  row={row}
+                  mayEnter={data.may_enter_results}
+                  onEnter={() => setResulting(row)}
+                />
               ))}
             </ul>
           )}
@@ -365,6 +398,18 @@ export function LabWorklist() {
             </ul>
           )}
         </Card>
+      )}
+
+      {resulting && (
+        <ResultDialog
+          row={resulting}
+          onClose={() => setResulting(null)}
+          onSaved={() => {
+            setError("");
+            reload();
+          }}
+          onError={setError}
+        />
       )}
 
       {rejecting && (
@@ -613,7 +658,15 @@ function InboxRow({
 // The bench, and the log
 // --------------------------------------------------------------------------
 
-function BenchRow({ row }: { row: LabRequestRow }) {
+function BenchRow({
+  row,
+  mayEnter,
+  onEnter,
+}: {
+  row: LabRequestRow;
+  mayEnter: boolean;
+  onEnter: () => void;
+}) {
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
       <div className="min-w-0">
@@ -633,7 +686,16 @@ function BenchRow({ row }: { row: LabRequestRow }) {
           {row.accession && <span className="numeric"> · {row.accession}</span>}
         </p>
       </div>
-      <Badge tone={row.status === "in_progress" ? "info" : "neutral"}>{row.status_label}</Badge>
+      <div className="flex items-center gap-2">
+        <Badge tone={row.status === "resulted" ? "warning" : row.status === "in_progress" ? "info" : "neutral"}>
+          {row.status_label}
+        </Badge>
+        {mayEnter && (
+          <Button size="sm" variant={row.status === "resulted" ? "secondary" : "primary"} onClick={onEnter}>
+            {row.status === "resulted" ? "Review" : "Enter results"}
+          </Button>
+        )}
+      </div>
     </li>
   );
 }
@@ -655,6 +717,253 @@ function RejectionRow({ sample }: { sample: Sample }) {
           A mis-identified sample. The ward has to be told, not just the tube redrawn.
         </p>
       )}
+    </li>
+  );
+}
+
+// --------------------------------------------------------------------------
+// Entering results
+// --------------------------------------------------------------------------
+
+/**
+ * The bench's entry form for one test.
+ *
+ * Three things about its shape are deliberate.
+ *
+ * **The reference band sits beside the box, not behind a tooltip.** A
+ * scientist should not have to remember that a newborn's haemoglobin band is
+ * not an adult's; the server has already worked out which band applies to
+ * this patient, so the screen shows it.
+ *
+ * **Nothing is flagged until it is saved.** Flagging as you type would need
+ * the ranges in the browser, which means two implementations of the rule
+ * that decides whether a potassium is critical. There is one, on the server,
+ * and the form re-reads itself from the save.
+ *
+ * **A critical result is announced on the form, not only in a badge.** The
+ * person who typed it is the person who knows the tube is real, and they are
+ * told plainly that the ordering doctor has been alerted - so they neither go
+ * looking for somebody to ring nor assume nobody was told.
+ */
+function ResultDialog({
+  row,
+  onClose,
+  onSaved,
+  onError,
+}: {
+  row: LabRequestRow;
+  onClose: () => void;
+  onSaved: () => void;
+  onError: (message: string) => void;
+}) {
+  const [form, setForm] = useState<ResultForm | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void lab
+      .resultForm(row.id)
+      .then((loaded) => {
+        if (cancelled) return;
+        setForm(loaded);
+        setValues(Object.fromEntries(loaded.analytes.map((item) => [item.id, item.current])));
+      })
+      .catch((exc: unknown) => {
+        if (!cancelled) onError(messageFrom(exc));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [row.id, onError]);
+
+  const save = () => {
+    // Only what was actually typed. Sending the empty boxes as well would
+    // have the server refuse the whole panel because one analyser has not
+    // reported yet, when saving half a panel is ordinary work.
+    const filled = Object.fromEntries(
+      Object.entries(values).filter(([, value]) => value.trim() !== ""),
+    );
+    if (Object.keys(filled).length === 0) {
+      onError("Type at least one result before saving.");
+      return;
+    }
+    setBusy(true);
+    void lab
+      .enterResults(row.id, filled, note)
+      .then((saved) => {
+        setForm(saved);
+        setValues(Object.fromEntries(saved.analytes.map((item) => [item.id, item.current])));
+        setNote("");
+        setJustSaved(true);
+        onSaved();
+      })
+      .catch((exc: unknown) => onError(messageFrom(exc)))
+      .finally(() => setBusy(false));
+  };
+
+  const criticals = (form?.results ?? []).filter((result) =>
+    CRITICAL_FLAGS.includes(result.flag_level),
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 sm:items-center sm:p-6">
+      <Card className="max-h-[90vh] w-full max-w-2xl overflow-y-auto">
+        <CardHeader
+          title={
+            row.accession
+              ? `${row.code} - ${row.patient_name} - ${row.accession}`
+              : `${row.code} - ${row.patient_name}`
+          }
+        />
+
+        {form === null ? (
+          <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">
+            Opening the form&hellip;
+          </p>
+        ) : (
+          <div className="space-y-4 px-4 pb-4">
+            {justSaved && criticals.length > 0 && (
+              <div className="rounded-[var(--radius-card)] bg-critical-wash p-3 ring-1 ring-critical/40">
+                <p className="flex items-start gap-1.5 text-sm font-semibold text-critical-ink dark:text-critical">
+                  <IconWarning className="mt-0.5 size-4 shrink-0" />
+                  {criticals.length === 1
+                    ? "A critical result. The doctor who ordered it has been alerted."
+                    : `${criticals.length} critical results. The doctor who ordered them has been alerted.`}
+                </p>
+                <p className="mt-1 text-xs text-critical-ink/80 dark:text-critical/80">
+                  They were told before a supervisor checked these, which is why the alert
+                  says so. Ring the ward as well if you cannot see it acknowledged.
+                </p>
+              </div>
+            )}
+
+            <ul className="space-y-2">
+              {form.analytes.map((analyte) => (
+                <AnalyteBox
+                  key={analyte.id}
+                  analyte={analyte}
+                  value={values[analyte.id] ?? ""}
+                  result={form.results.find((item) => item.analyte === analyte.id)}
+                  disabled={!form.may_enter || busy}
+                  onChange={(next) => {
+                    setJustSaved(false);
+                    setValues((current) => ({ ...current, [analyte.id]: next }));
+                  }}
+                />
+              ))}
+            </ul>
+
+            {form.may_enter && (
+              <Field
+                label="Note for the report"
+                hint="Optional. Haemolysed sample, repeat run, and so on."
+              >
+                <input
+                  className={inputClass}
+                  value={note}
+                  maxLength={300}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </Field>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" onClick={onClose} disabled={busy}>
+                Close
+              </Button>
+              {form.may_enter && (
+                <Button variant="primary" onClick={save} disabled={busy}>
+                  {busy ? "Saving…" : "Save results"}
+                </Button>
+              )}
+            </div>
+
+            {!form.may_enter && (
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                {form.status === "verified"
+                  ? "This report has been verified. Correcting it now needs an amendment."
+                  : "Your role can read these results but not enter them."}
+              </p>
+            )}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/** One analyte: the box, the band it is judged against, and the last verdict. */
+function AnalyteBox({
+  analyte,
+  value,
+  result,
+  disabled,
+  onChange,
+}: {
+  analyte: AnalyteForm;
+  value: string;
+  result: LabResult | undefined;
+  disabled: boolean;
+  onChange: (next: string) => void;
+}) {
+  const flagged = result !== undefined && result.flag_level !== "unknown";
+  return (
+    <li className="rounded-[var(--radius-control)] bg-slate-50 p-3 dark:bg-slate-950/40">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <label
+            className="block text-sm font-semibold text-slate-900 dark:text-white"
+            htmlFor={`analyte-${analyte.id}`}
+          >
+            {analyte.name}
+            {analyte.unit && (
+              <span className="ml-1 font-normal text-slate-500 dark:text-slate-400">
+                ({analyte.unit})
+              </span>
+            )}
+          </label>
+          <p className="numeric mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {analyte.range_label || "No reference range set for this patient"}
+          </p>
+        </div>
+
+        {analyte.value_type === "coded" && analyte.options.length > 0 ? (
+          <select
+            id={`analyte-${analyte.id}`}
+            className={cn(inputClass, "w-40")}
+            value={value}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.value)}
+          >
+            <option value="">&mdash;</option>
+            {analyte.options.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            id={`analyte-${analyte.id}`}
+            className={cn(inputClass, "numeric w-32")}
+            // "decimal" rather than "numeric": a phone keypad with a decimal
+            // point, which half of these values need.
+            inputMode={analyte.value_type === "numeric" ? "decimal" : "text"}
+            value={value}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        )}
+
+        {flagged && result !== undefined && (
+          <Badge tone={FLAG_TONE[result.flag_level]}>
+            {result.flag_marker || result.flag_level}
+          </Badge>
+        )}
+      </div>
     </li>
   );
 }

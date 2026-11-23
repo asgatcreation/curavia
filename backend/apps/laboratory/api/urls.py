@@ -1,10 +1,10 @@
-"""Laboratory routes, mounted under /api/v1/: the catalogue, and the worklist."""
+"""Laboratory routes, mounted under /api/v1/: the catalogue, the worklist, results."""
 
 from __future__ import annotations
 
 from django.urls import path
 
-from . import views, worklist_views
+from . import result_views, views, worklist_views
 
 urlpatterns = [
     path("lab/panels/", views.PanelListView.as_view(), name="lab-panels"),
@@ -61,5 +61,23 @@ urlpatterns = [
         "lab/labels.pdf",
         worklist_views.SampleLabelSheetView.as_view(),
         name="lab-label-sheet",
+    ),
+    # ------------------------------------------------------------- results
+    # The form and the save share a path: one test's results are one thing,
+    # read and written at the same URL.
+    path(
+        "lab/requests/<uuid:pk>/results/",
+        result_views.ResultFormView.as_view(),
+        name="lab-result-form",
+    ),
+    path(
+        "lab/requests/<uuid:pk>/results/enter/",
+        result_views.EnterResultsView.as_view(),
+        name="lab-result-enter",
+    ),
+    path(
+        "lab/patients/<uuid:pk>/results/",
+        result_views.PatientResultsView.as_view(),
+        name="lab-patient-results",
     ),
 ]

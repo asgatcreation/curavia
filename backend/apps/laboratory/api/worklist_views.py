@@ -68,6 +68,7 @@ class PdfRenderer(BaseRenderer):
 READ = ["lab.order.view"]
 COLLECT_CODE = "lab.sample.collect"
 RECEIVE_CODE = "lab.sample.receive"
+ENTER_CODE = "lab.result.enter"
 
 DENIED = {"detail": "Your role does not allow this.", "code": "permission_denied"}
 
@@ -185,6 +186,7 @@ class WorklistSerializer(serializers.Serializer):
     counts = CountsSerializer()
     may_collect = serializers.BooleanField()
     may_receive = serializers.BooleanField()
+    may_enter_results = serializers.BooleanField()
 
 
 class CollectInputSerializer(serializers.Serializer):
@@ -252,6 +254,7 @@ class WorklistView(CuraviaAPIView):
                 "counts": worklist.counts(branch_id, now=now),
                 "may_collect": _holds(request, COLLECT_CODE),
                 "may_receive": _holds(request, RECEIVE_CODE),
+                "may_enter_results": _holds(request, ENTER_CODE),
             }
         )
 

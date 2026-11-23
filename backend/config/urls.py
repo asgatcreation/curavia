@@ -38,6 +38,7 @@ api_v1 = [
     path("", include("apps.documents.api.urls")),
     path("", include("apps.nursing.api.urls")),
     path("", include("apps.laboratory.api.urls")),
+    path("", include("apps.alerts.api.urls")),
     path("", include("apps.core.api.urls")),
 ]
 

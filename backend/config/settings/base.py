@@ -109,6 +109,7 @@ INSTALLED_APPS = [
     "apps.documents",
     "apps.nursing",
     "apps.laboratory",
+    "apps.alerts",
     "apps.platformadmin",
     "apps.marketing",
 ]

@@ -564,6 +564,18 @@ def worklist_group(organisation_id, branch_id) -> str:
     return f"org.{organisation_id}.branch.{branch_id}.lab"
 
 
+def broadcast(organisation_id, branch_id, *, reason: str) -> None:
+    """
+    Nudge the laboratory screens from another module in this app.
+
+    ``_broadcast`` stays private because the functions in this module call it
+    as part of their own transactions; this is the same thing named for
+    ``results.py``, so that entering a result does not have to reach into a
+    private helper to make the board move.
+    """
+    _broadcast(organisation_id, branch_id, reason=reason)
+
+
 def _broadcast(organisation_id, branch_id, *, reason: str) -> None:
     """
     Nudge every open laboratory screen to re-read the worklist.
