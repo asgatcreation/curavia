@@ -48,6 +48,11 @@ class AlertKind(models.TextChoices):
     """
 
     CRITICAL_RESULT = "critical_result", _("Critical laboratory result")
+    #: A released report whose numbers have since changed. Raised whatever
+    #: the new value is, critical or not: the reason to tell the doctor is
+    #: that they may have acted on what it said before, and a creatinine
+    #: that has come back from 180 to 95 changes a dose just as much.
+    RESULT_AMENDED = "result_amended", _("Laboratory result amended")
 
 
 class AlertSeverity(models.TextChoices):

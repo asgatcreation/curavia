@@ -315,7 +315,7 @@ def receive(*, sample: Sample, actor=None, now=None) -> Sample:
         request.started_at = now
         request.updated_by = actor
         request.save(update_fields=["status", "started_at", "updated_by", "updated_at"])
-        _advance_order(request.order, OrderStatus.IN_PROGRESS, actor=actor)
+        advance_order(request.order, OrderStatus.IN_PROGRESS, actor=actor)
 
     audit.record(
         "lab.sample.received",
@@ -443,9 +443,12 @@ def cancel_request(*, request: LabRequest, reason: str, actor=None) -> LabReques
     return request
 
 
-def _advance_order(order: Order, status: str, *, actor=None) -> None:
+def advance_order(order: Order, status: str, *, actor=None) -> None:
     """
     Move the doctor's order along, and never let that break the laboratory.
+
+    Public because ``laboratory.verification`` finishes the order when the
+    report is released, and has the same reason to be unbreakable by it.
 
     The order's own rules about what may follow what live in
     ``orders.service.advance``. An order the doctor cancelled while the tube
@@ -470,7 +473,7 @@ PRIORITY_RANK = {"stat": 0, "urgent": 1, "routine": 2}
 def _requests(branch_id, *, statuses: tuple[str, ...]):
     return (
         LabRequest.objects.filter(branch_id=branch_id, status__in=statuses)
-        .select_related("panel__service", "patient", "sample", "order")
+        .select_related("panel__service", "patient", "sample", "order", "verified_by")
         .order_by("due_at")
     )
 
@@ -500,6 +503,20 @@ def in_laboratory(branch_id) -> list[LabRequest]:
             ),
         )
     )
+
+
+def awaiting_verification(branch_id) -> list[LabRequest]:
+    """
+    Reports with numbers on them that nobody has released yet.
+
+    Its own list rather than part of ``in_laboratory``, because it is a
+    different person's job: the bench has finished with these and a
+    supervisor has not started. Mixed into one list they would be read as
+    work still being done, and a report nobody is waiting to release is how
+    a ward ends up ringing about a result that has been sitting typed for
+    two hours.
+    """
+    return list(_requests(branch_id, statuses=(RequestStatus.RESULTED,)))
 
 
 def samples_in_transit(branch_id) -> list[Sample]:
@@ -541,6 +558,7 @@ def counts(branch_id, *, now=None) -> dict[str, int]:
     now = now or timezone.now()
     waiting = awaiting_collection(branch_id)
     working = in_laboratory(branch_id)
+    to_check = awaiting_verification(branch_id)
     # Every test still open, not only the two the tabs show. A tube that was
     # drawn an hour ago and is still somewhere between the ward and the
     # bench is the most overdue thing in the building, and it is in neither
@@ -551,6 +569,7 @@ def counts(branch_id, *, now=None) -> dict[str, int]:
         "redraws": sum(1 for request in waiting if request.rejection_count),
         "in_transit": len(samples_in_transit(branch_id)),
         "in_laboratory": len(working),
+        "awaiting_verification": len(to_check),
         "overdue": sum(1 for request in open_requests if request.is_overdue(now=now)),
     }
 

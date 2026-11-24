@@ -69,6 +69,7 @@ READ = ["lab.order.view"]
 COLLECT_CODE = "lab.sample.collect"
 RECEIVE_CODE = "lab.sample.receive"
 ENTER_CODE = "lab.result.enter"
+VERIFY_CODE = "lab.result.verify"
 
 DENIED = {"detail": "Your role does not allow this.", "code": "permission_denied"}
 
@@ -132,6 +133,10 @@ class LabRequestSerializer(serializers.ModelSerializer):
     overdue = serializers.BooleanField(source="is_overdue", read_only=True)
     minutes_late = serializers.IntegerField(read_only=True)
     is_send_out = serializers.BooleanField(source="panel.is_send_out", read_only=True)
+    verified_by_name = serializers.SerializerMethodField()
+
+    def get_verified_by_name(self, row: LabRequest) -> str:
+        return row.verified_by.get_full_name() if row.verified_by else ""
 
     class Meta:
         model = LabRequest
@@ -158,6 +163,10 @@ class LabRequestSerializer(serializers.ModelSerializer):
             "minutes_late",
             "rejection_count",
             "is_send_out",
+            "verified_at",
+            "verified_by_name",
+            "self_verified",
+            "amendment_count",
         )
 
 
@@ -175,18 +184,21 @@ class CountsSerializer(serializers.Serializer):
     redraws = serializers.IntegerField()
     in_transit = serializers.IntegerField()
     in_laboratory = serializers.IntegerField()
+    awaiting_verification = serializers.IntegerField()
     overdue = serializers.IntegerField()
 
 
 class WorklistSerializer(serializers.Serializer):
     awaiting_collection = LabRequestSerializer(many=True)
     in_laboratory = LabRequestSerializer(many=True)
+    awaiting_verification = LabRequestSerializer(many=True)
     in_transit = SampleSerializer(many=True)
     rejections = SampleSerializer(many=True)
     counts = CountsSerializer()
     may_collect = serializers.BooleanField()
     may_receive = serializers.BooleanField()
     may_enter_results = serializers.BooleanField()
+    may_verify_results = serializers.BooleanField()
 
 
 class CollectInputSerializer(serializers.Serializer):
@@ -240,11 +252,13 @@ class WorklistView(CuraviaAPIView):
 
         waiting = sorted(worklist.awaiting_collection(branch_id), key=worklist.sort_key)
         working = sorted(worklist.in_laboratory(branch_id), key=worklist.sort_key)
+        to_check = sorted(worklist.awaiting_verification(branch_id), key=worklist.sort_key)
 
         return Response(
             {
                 "awaiting_collection": LabRequestSerializer(waiting, many=True).data,
                 "in_laboratory": LabRequestSerializer(working, many=True).data,
+                "awaiting_verification": LabRequestSerializer(to_check, many=True).data,
                 "in_transit": SampleSerializer(
                     worklist.samples_in_transit(branch_id), many=True
                 ).data,
@@ -255,6 +269,7 @@ class WorklistView(CuraviaAPIView):
                 "may_collect": _holds(request, COLLECT_CODE),
                 "may_receive": _holds(request, RECEIVE_CODE),
                 "may_enter_results": _holds(request, ENTER_CODE),
+                "may_verify_results": _holds(request, VERIFY_CODE),
             }
         )
 

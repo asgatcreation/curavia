@@ -58,6 +58,7 @@ def raise_alert(
     subject_id=None,
     route: str = "",
     actor=None,
+    restate: bool = False,
 ) -> Alert:
     """
     Address one person about one thing, at most once while it is open.
@@ -67,6 +68,13 @@ def raise_alert(
     (saving a result) has to succeed either way, and "already told them" is
     not an error. The row is returned unchanged so the caller can see when
     it was first raised.
+
+    ``restate`` is for the case where that is not good enough, because the
+    thing being said has changed. A result amended twice before the doctor
+    looks at either amendment must not leave them reading the first new
+    value as though it were current - but it must not give them two rows to
+    dismiss either. So the one open row is rewritten in place and pushed
+    again: still one alert, saying what is true now.
     """
     if subject_id is not None:
         existing = (
@@ -80,6 +88,15 @@ def raise_alert(
             .first()
         )
         if existing is not None:
+            if restate:
+                return _restate(
+                    existing,
+                    title=title,
+                    body=body,
+                    severity=severity,
+                    route=route,
+                    actor=actor,
+                )
             return existing
 
     alert = Alert.objects.create(
@@ -106,6 +123,44 @@ def raise_alert(
         object_id=alert.pk,
         patient_id=patient_id,
         changes={"kind": kind, "severity": severity, "recipient": str(recipient.pk)},
+        **as_audit_kwargs(),
+    )
+    _push(alert)
+    return alert
+
+
+def _restate(
+    alert: Alert,
+    *,
+    title: str,
+    body: str,
+    severity: str,
+    route: str,
+    actor=None,
+) -> Alert:
+    """
+    Rewrite an open alert to say the current thing, and ring the bell again.
+
+    Deliberately not a new row and deliberately not silent. The audit entry
+    is its own action rather than a second ``alert.raised``, so a reviewer
+    reading the log can see that one person was told twice about one subject
+    and what changed between the two.
+    """
+    alert.title = title
+    alert.body = body
+    alert.severity = severity
+    alert.route = route or alert.route
+    alert.updated_by = actor
+    alert.save(update_fields=["title", "body", "severity", "route", "updated_by", "updated_at"])
+
+    audit.record(
+        "alert.restated",
+        actor=actor,
+        organisation_id=alert.organisation_id,
+        object_type="alerts.Alert",
+        object_id=alert.pk,
+        patient_id=alert.patient_id,
+        changes={"kind": alert.kind, "severity": severity, "title": title},
         **as_audit_kwargs(),
     )
     _push(alert)

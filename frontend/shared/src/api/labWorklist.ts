@@ -100,6 +100,12 @@ export interface LabRequestRow {
   /** How many tubes have already been rejected for this test. */
   rejection_count: number;
   is_send_out: boolean;
+  /** Null until a supervisor has released the report. */
+  verified_at: string | null;
+  verified_by_name: string;
+  /** True when the person who released it had entered one of the numbers. */
+  self_verified: boolean;
+  amendment_count: number;
 }
 
 export interface Tube {
@@ -115,12 +121,16 @@ export interface WorklistCounts {
   redraws: number;
   in_transit: number;
   in_laboratory: number;
+  /** Reports typed up and waiting for a supervisor. */
+  awaiting_verification: number;
   overdue: number;
 }
 
 export interface Worklist {
   awaiting_collection: LabRequestRow[];
   in_laboratory: LabRequestRow[];
+  /** Numbers typed, nobody has stood behind them yet. */
+  awaiting_verification: LabRequestRow[];
   /** Tubes drawn but not yet booked in. The laboratory's inbox. */
   in_transit: Sample[];
   rejections: Sample[];
@@ -128,6 +138,7 @@ export interface Worklist {
   may_collect: boolean;
   may_receive: boolean;
   may_enter_results: boolean;
+  may_verify_results: boolean;
 }
 
 export interface CollectInput {
@@ -184,6 +195,27 @@ export interface LabResult {
   entered_by_name: string;
   /** Set when the ordering doctor was told. Null when nobody needed telling. */
   alerted_at: string | null;
+  /** One until the report was released and then amended. */
+  version: number;
+  /** Earlier versions, oldest first. Empty for all but an amended result. */
+  history: ResultVersion[];
+}
+
+/** What a released number used to say, and why it stopped saying it. */
+export interface ResultVersion {
+  id: string;
+  version: number;
+  value: string;
+  unit: string;
+  flag_level: FlagLevel;
+  flag_marker: string;
+  range_label: string;
+  note: string;
+  entered_at: string;
+  entered_by_name: string;
+  superseded_at: string;
+  superseded_by_name: string;
+  reason: string;
 }
 
 /** One box on the entry form, with the band that applies to this patient. */
@@ -200,6 +232,30 @@ export interface AnalyteForm {
   current: string;
 }
 
+/** Who released a report, and anything unusual about how. */
+export interface Verification {
+  verified_at: string | null;
+  verified_by_name: string;
+  note: string;
+  self_verified: boolean;
+  self_verified_reason: string;
+  amendment_count: number;
+}
+
+/**
+ * Whether this caller is about to check their own work.
+ *
+ * `blocked` means they entered one of these numbers. `override_available`
+ * means they are also the only person at this branch who could release it,
+ * which is the only case where going ahead is offered. The server decides
+ * again on the POST; this is what the screen may say beforehand.
+ */
+export interface SelfVerification {
+  blocked: boolean;
+  override_available: boolean;
+  message: string;
+}
+
 export interface ResultForm {
   request: string;
   patient_name: string;
@@ -208,7 +264,12 @@ export interface ResultForm {
   panel_name: string;
   accession: string;
   status: RequestStatus;
+  status_label: string;
   may_enter: boolean;
+  may_verify: boolean;
+  may_amend: boolean;
+  self_verification: SelfVerification;
+  verification: Verification;
   analytes: AnalyteForm[];
   results: LabResult[];
 }
@@ -276,6 +337,44 @@ export class LabWorklistApi {
     return this.client.post<ResultForm>(`/lab/requests/${requestId}/results/enter/`, {
       values,
       note,
+    });
+  }
+
+  /**
+   * Release one report.
+   *
+   * `releaseWithoutSecondCheck` is the override for a laboratory with one
+   * supervisor. Sending it where there is a second one is refused exactly as
+   * though it had not been sent: the server asks the staff list, not this.
+   *
+   * A refusal because the caller entered these numbers comes back as 409
+   * with `override_available` in the body. See `SelfVerification`.
+   */
+  verifyResults(
+    requestId: string,
+    note = "",
+    releaseWithoutSecondCheck = false,
+  ): Promise<ResultForm> {
+    return this.client.post<ResultForm>(`/lab/requests/${requestId}/results/verify/`, {
+      note,
+      release_without_second_check: releaseWithoutSecondCheck,
+    });
+  }
+
+  /**
+   * Replace numbers on a released report. The reason is required.
+   *
+   * `values` maps analyte id to the new value. Anything submitted unchanged
+   * is ignored rather than versioned.
+   */
+  amendResults(
+    requestId: string,
+    values: Record<string, string>,
+    reason: string,
+  ): Promise<ResultForm> {
+    return this.client.post<ResultForm>(`/lab/requests/${requestId}/results/amend/`, {
+      values,
+      reason,
     });
   }
 

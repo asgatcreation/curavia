@@ -17,13 +17,15 @@ unverified, so the doctor knows what they are holding.
 
 **Entering a result is not finishing the test.** The request moves to
 ``RESULTED``, which is still an open job, because nobody has stood behind
-the numbers yet. 7c-2 adds the verification that closes it.
+the numbers yet. ``laboratory.verification`` is what closes it, and what
+replaces a number once it has been released.
 """
 
 from __future__ import annotations
 
 import logging
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
@@ -81,6 +83,51 @@ def _as_number(analyte: Analyte, value) -> Decimal | None:
     return number
 
 
+def value_fields(
+    analyte: Analyte,
+    raw,
+    *,
+    sex: str,
+    age_days: int | None,
+    bands: list,
+) -> tuple[dict[str, Any], bool]:
+    """
+    Judge one value and return the columns that record it, plus "is critical".
+
+    Factored out of ``enter`` because an amendment in
+    ``laboratory.verification`` has to judge a replacement value by exactly
+    the same rule, against exactly the same snapshotting. Two
+    implementations of "what does this number mean" is the one duplication
+    this module cannot afford: it is the difference between a potassium that
+    rings a bell and one that does not.
+    """
+    number = _as_number(analyte, raw)
+    judged = ranges.flag(
+        analyte,
+        number if number is not None else raw,
+        sex=sex,
+        age_days=age_days,
+        ranges=bands,
+    )
+    applied = judged.applied
+    return (
+        {
+            "value_numeric": number,
+            "value_text": "" if number is not None else str(raw or ""),
+            "flag_level": str(judged.level),
+            "flag_marker": judged.marker,
+            "applied_range": applied,
+            "range_low": applied.low if applied else None,
+            "range_high": applied.high if applied else None,
+            "range_critical_low": applied.critical_low if applied else None,
+            "range_critical_high": applied.critical_high if applied else None,
+            "range_label": ranges.describe(analyte, sex=sex, age_days=age_days, ranges=bands),
+            "unit": analyte.unit,
+        },
+        judged.is_critical,
+    )
+
+
 @transaction.atomic
 def enter(
     *,
@@ -125,16 +172,13 @@ def enter(
 
     for analyte_id, raw in values.items():
         analyte = analytes[str(analyte_id)]
-        bands = list(analyte.ranges.all())
-        number = _as_number(analyte, raw)
-        judged = ranges.flag(
+        fields, is_critical = value_fields(
             analyte,
-            number if number is not None else raw,
+            raw,
             sex=patient.sex,
             age_days=age_days,
-            ranges=bands,
+            bands=list(analyte.ranges.all()),
         )
-        applied = judged.applied
 
         row, _created = Result.objects.update_or_create(
             request=request,
@@ -143,22 +187,7 @@ def enter(
                 "organisation_id": request.organisation_id,
                 "branch_id": request.branch_id,
                 "patient": patient,
-                "value_numeric": number,
-                "value_text": "" if number is not None else str(raw or ""),
-                "flag_level": str(judged.level),
-                "flag_marker": judged.marker,
-                "applied_range": applied,
-                "range_low": applied.low if applied else None,
-                "range_high": applied.high if applied else None,
-                "range_critical_low": applied.critical_low if applied else None,
-                "range_critical_high": applied.critical_high if applied else None,
-                "range_label": ranges.describe(
-                    analyte,
-                    sex=patient.sex,
-                    age_days=age_days,
-                    ranges=bands,
-                ),
-                "unit": analyte.unit,
+                **fields,
                 "entered_at": now,
                 "entered_by": actor,
                 "note": note,
@@ -166,7 +195,7 @@ def enter(
             },
         )
         written.append(row)
-        if judged.is_critical and row.alerted_at is None:
+        if is_critical and row.alerted_at is None:
             criticals.append(row)
 
     _advance(request, actor=actor)

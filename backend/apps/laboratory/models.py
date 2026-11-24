@@ -846,6 +846,39 @@ class LabRequest(BranchScoped):
     #: so a nurse drawing the third one knows it is the third one.
     rejection_count = models.PositiveSmallIntegerField(default=0)
 
+    # -- release ------------------------------------------------------------
+    #
+    # Verification is of the **report**, not of each number. A supervisor
+    # reads eight values together, decides whether they hang together as a
+    # full blood count on this patient, and releases the lot; a screen that
+    # asked them to tick each analyte would get every analyte ticked. The
+    # numbers themselves are in ``Result``, and ``ResultVersion`` keeps what
+    # any of them used to say.
+    verified_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="lab_requests_verified",
+        null=True,
+        blank=True,
+    )
+    verification_note = models.CharField(max_length=300, blank=True)
+
+    #: True when the person who released the report had also entered one of
+    #: its numbers. Normally impossible - see ``verification.verify`` - and
+    #: allowed only where there is no second supervisor at the branch to ask.
+    #: Stored rather than derived because the staff list changes: a hospital
+    #: that hires a second supervisor next month must not thereby make last
+    #: month's single-handed release look like a rule that was broken.
+    self_verified = models.BooleanField(default=False)
+    #: The sentence recorded at the time saying why that was allowed.
+    self_verified_reason = models.CharField(max_length=200, blank=True)
+
+    #: How many times this report has been amended after release. Printed on
+    #: the report, because a doctor holding version one needs to know that it
+    #: is no longer the current one.
+    amendment_count = models.PositiveSmallIntegerField(default=0)
+
     class Meta(BranchScoped.Meta):
         verbose_name = _("laboratory request")
         ordering = ("due_at",)
@@ -865,6 +898,15 @@ class LabRequest(BranchScoped):
     @property
     def needs_collection(self) -> bool:
         return self.status == RequestStatus.AWAITING_COLLECTION
+
+    @property
+    def is_released(self) -> bool:
+        """Checked by a supervisor and fit to be read by a doctor."""
+        return self.status == RequestStatus.VERIFIED
+
+    @property
+    def awaits_verification(self) -> bool:
+        return self.status == RequestStatus.RESULTED
 
     def is_overdue(self, *, now=None) -> bool:
         """
@@ -965,6 +1007,12 @@ class Result(BranchScoped):
     #: that somebody was told.
     alerted_at = models.DateTimeField(null=True, blank=True)
 
+    #: Which version of this number is current. One until the report has been
+    #: released and then amended. Every earlier version is a ``ResultVersion``
+    #: row, so this column and that table always agree: version N current
+    #: means versions 1..N-1 are kept.
+    version = models.PositiveSmallIntegerField(default=1)
+
     class Meta(BranchScoped.Meta):
         verbose_name = _("result")
         ordering = ("analyte__sort_order", "analyte__name")
@@ -998,3 +1046,125 @@ class Result(BranchScoped):
             return self.value_text
         places = self.analyte.decimal_places
         return f"{self.value_numeric:.{places}f}"
+
+
+class ResultVersion(BranchScoped):
+    """
+    What a released number used to say, and why it stopped saying it.
+
+    A verified report has been read. Somebody has written a dose on a chart
+    because the creatinine said 180, and if that number later turns out to
+    have been the next patient's, the honest record is not a corrected row -
+    it is two rows, the second one explaining the first. Editing in place
+    would leave a chart entry that no longer has anything behind it.
+
+    So an amendment never overwrites. The current value stays on ``Result``,
+    where every report, graph and range check reads it from; the value it
+    replaced is copied here first, with the reason, the person and the time.
+    ``Result.version`` says which one is current, so the pair cannot drift.
+
+    **Nothing writes to this table twice.** There is no update path and no
+    delete path: ``verification.amend`` inserts, and that is all that ever
+    touches it. Append-only is the same discipline as the audit chain, for
+    the same reason - a history that can be tidied is not a history.
+
+    The band is copied too, not looked up. A version has to be readable as
+    the report it was: "180 umol/L (H), reference 60 to 110" is what the
+    doctor saw, and re-deriving the reference from today's catalogue would
+    make an old version say something nobody was ever shown.
+    """
+
+    result = models.ForeignKey(
+        Result,
+        on_delete=models.CASCADE,
+        related_name="versions",
+    )
+    #: Denormalised from ``result`` so a history query for one test, or one
+    #: patient, does not have to join through the row that has since changed.
+    request = models.ForeignKey(
+        LabRequest,
+        on_delete=models.CASCADE,
+        related_name="result_versions",
+    )
+    analyte = models.ForeignKey(
+        Analyte,
+        on_delete=models.PROTECT,
+        related_name="result_versions",
+    )
+    patient = models.ForeignKey(
+        "patients.Patient",
+        on_delete=models.CASCADE,
+        related_name="lab_result_versions",
+    )
+
+    version = models.PositiveSmallIntegerField()
+
+    # -- what it said -------------------------------------------------------
+    value_numeric = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    value_text = models.CharField(max_length=300, blank=True)
+    unit = models.CharField(max_length=24, blank=True)
+    flag_level = models.CharField(max_length=16)
+    flag_marker = models.CharField(max_length=4, blank=True)
+    range_label = models.CharField(max_length=160, blank=True)
+    range_low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    range_high = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    range_critical_low = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    range_critical_high = models.DecimalField(
+        max_digits=12, decimal_places=4, null=True, blank=True
+    )
+    note = models.CharField(max_length=300, blank=True)
+
+    # -- who stood behind it ------------------------------------------------
+    entered_at = models.DateTimeField()
+    entered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+
+    # -- and why it was replaced -------------------------------------------
+    superseded_at = models.DateTimeField(db_index=True)
+    superseded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="lab_results_amended",
+        null=True,
+        blank=True,
+    )
+    #: Required by the service. An amendment with no reason is an edit, and
+    #: an edit is the thing this table exists to prevent.
+    reason = models.CharField(max_length=300)
+
+    class Meta(BranchScoped.Meta):
+        verbose_name = _("superseded result")
+        verbose_name_plural = _("superseded results")
+        #: Oldest first: a history is read forwards.
+        ordering = ("version",)
+        indexes = [
+            models.Index(fields=["organisation", "patient", "-superseded_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["result", "version"],
+                name="result_version_once_per_result",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.analyte_id} v{self.version}"
+
+    def printed_value(self) -> str:
+        """The same rule as ``Result.printed_value``, at the analyte's precision."""
+        if self.value_numeric is None:
+            return self.value_text
+        return f"{self.value_numeric:.{self.analyte.decimal_places}f}"

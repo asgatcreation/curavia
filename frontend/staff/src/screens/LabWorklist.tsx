@@ -1,11 +1,17 @@
 /**
  * The laboratory worklist — live.
  *
- * Four lists, and which one you look at depends on what you do. A nurse
+ * Five lists, and which one you look at depends on what you do. A nurse
  * works the **collection** list: who needs blood taking, and how many tubes.
  * The laboratory works the **inbox**: tubes that have been drawn and are on
- * their way, which it books in or refuses. Everyone can see what is **on the
- * bench** and the **rejection log**.
+ * their way, which it books in or refuses. A supervisor works **to check**:
+ * reports whose numbers are typed and which nobody has yet released.
+ * Everyone can see what is **on the bench** and the **rejection log**.
+ *
+ * "To check" is its own list rather than part of the bench because it is
+ * somebody else's job. The bench has finished with those tests; a report
+ * sitting there is waiting on a person who is not standing at an analyser,
+ * and mixed into the bench list it would read as work still being done.
  *
  * Three things this screen deliberately does not decide.
  *
@@ -51,6 +57,7 @@ import type {
   LiveState,
   RejectionReason,
   ResultForm,
+  ResultVersion,
   Sample,
   StatusTone,
   Tube,
@@ -117,12 +124,13 @@ const PRIORITY_LABEL: Record<string, string> = {
   routine: "Routine",
 };
 
-type TabKey = "collect" | "inbox" | "bench" | "rejected";
+type TabKey = "collect" | "inbox" | "bench" | "check" | "rejected";
 
 const TABS: { key: TabKey; label: string; short: string }[] = [
   { key: "collect", label: "To collect", short: "Collect" },
   { key: "inbox", label: "On the way", short: "Inbox" },
   { key: "bench", label: "At the laboratory", short: "Bench" },
+  { key: "check", label: "To check", short: "Check" },
   { key: "rejected", label: "Rejected", short: "Rejected" },
 ];
 
@@ -253,7 +261,7 @@ export function LabWorklist() {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {/* The tile counts tests and the list below counts people, so the
          * tile says which is which. Without it "5" above a list of four
          * names reads as a bug. */}
@@ -265,6 +273,15 @@ export function LabWorklist() {
         />
         <Stat label="On the way" value={String(counts?.in_transit ?? 0)} tone="info" />
         <Stat label="At the laboratory" value={String(counts?.in_laboratory ?? 0)} tone="info" />
+        {/* Its own tile rather than folded into "At the laboratory": these
+         * are finished on the bench and waiting on a person who is not at
+         * the bench, which is a different thing to be two hours old. */}
+        <Stat
+          label="To check"
+          value={String(counts?.awaiting_verification ?? 0)}
+          sub={counts?.awaiting_verification ? "waiting for a supervisor" : undefined}
+          tone={counts?.awaiting_verification ? "warning" : "stable"}
+        />
         <Stat
           label="Past due"
           value={String(counts?.overdue ?? 0)}
@@ -373,8 +390,40 @@ export function LabWorklist() {
                 <BenchRow
                   key={row.id}
                   row={row}
-                  mayEnter={data.may_enter_results}
-                  onEnter={() => setResulting(row)}
+                  action={data.may_enter_results ? "Enter results" : ""}
+                  onOpen={() => setResulting(row)}
+                />
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+
+      {tab === "check" && (
+        <Card>
+          <CardHeader
+            title="Typed up, not yet released"
+            count={data?.awaiting_verification.length}
+          />
+          {(data?.awaiting_verification.length ?? 0) === 0 ? (
+            <EmptyState
+              title="Nothing waiting to be checked."
+              hint="A test arrives here once every number on it has been typed."
+            />
+          ) : (
+            <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+              {data?.awaiting_verification.map((row) => (
+                <BenchRow
+                  key={row.id}
+                  row={row}
+                  action={
+                    data.may_verify_results
+                      ? "Check and release"
+                      : data.may_enter_results
+                        ? "Open"
+                        : ""
+                  }
+                  onOpen={() => setResulting(row)}
                 />
               ))}
             </ul>
@@ -658,14 +707,22 @@ function InboxRow({
 // The bench, and the log
 // --------------------------------------------------------------------------
 
+/**
+ * One test, on the bench or waiting to be released.
+ *
+ * One component for both lanes because the row is the same row: the same
+ * patient, the same panel, the same promise to the ward. What differs is the
+ * button, so the button is a prop - and an empty `action` means this role
+ * may look but not act, which is the doctor's view of both lanes.
+ */
 function BenchRow({
   row,
-  mayEnter,
-  onEnter,
+  action,
+  onOpen,
 }: {
   row: LabRequestRow;
-  mayEnter: boolean;
-  onEnter: () => void;
+  action: string;
+  onOpen: () => void;
 }) {
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
@@ -687,12 +744,20 @@ function BenchRow({
         </p>
       </div>
       <div className="flex items-center gap-2">
-        <Badge tone={row.status === "resulted" ? "warning" : row.status === "in_progress" ? "info" : "neutral"}>
+        <Badge
+          tone={
+            row.status === "resulted"
+              ? "warning"
+              : row.status === "in_progress"
+                ? "info"
+                : "neutral"
+          }
+        >
           {row.status_label}
         </Badge>
-        {mayEnter && (
-          <Button size="sm" variant={row.status === "resulted" ? "secondary" : "primary"} onClick={onEnter}>
-            {row.status === "resulted" ? "Review" : "Enter results"}
+        {action !== "" && (
+          <Button size="sm" variant="primary" onClick={onOpen}>
+            {action}
           </Button>
         )}
       </div>
@@ -726,9 +791,15 @@ function RejectionRow({ sample }: { sample: Sample }) {
 // --------------------------------------------------------------------------
 
 /**
- * The bench's entry form for one test.
+ * One test's numbers: typing them, releasing them, and replacing them.
  *
- * Three things about its shape are deliberate.
+ * One dialogue rather than three, because they are three things done to the
+ * same eight numbers and a supervisor releasing a report has to be looking
+ * at exactly what the bench typed. A separate "verify" screen would be a
+ * second rendering of the same values, and the two would differ the first
+ * time one of them was changed.
+ *
+ * Five things about its shape are deliberate.
  *
  * **The reference band sits beside the box, not behind a tooltip.** A
  * scientist should not have to remember that a newborn's haemoglobin band is
@@ -744,6 +815,17 @@ function RejectionRow({ sample }: { sample: Sample }) {
  * person who typed it is the person who knows the tube is real, and they are
  * told plainly that the ordering doctor has been alerted - so they neither go
  * looking for somebody to ring nor assume nobody was told.
+ *
+ * **Checking your own work is refused before it is attempted.** The form
+ * arrives knowing whether this person entered these numbers and whether
+ * anybody else at the branch could release them, so the button says what
+ * will happen instead of failing when pressed. The server decides again
+ * either way.
+ *
+ * **An amendment looks like what it is.** The old value stays on screen,
+ * struck through with the reason beside it, because the doctor reading this
+ * tomorrow needs to know a number changed - not to find a tidy report that
+ * happens to disagree with the one they acted on.
  */
 function ResultDialog({
   row,
@@ -759,17 +841,33 @@ function ResultDialog({
   const [form, setForm] = useState<ResultForm | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
+  const [releaseNote, setReleaseNote] = useState("");
+  const [reason, setReason] = useState("");
+  const [amending, setAmending] = useState(false);
+  /** Ticked by a lone supervisor agreeing to release their own work. */
+  const [confirmSelf, setConfirmSelf] = useState(false);
   const [busy, setBusy] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
+  const [justReleased, setJustReleased] = useState(false);
+
+  /**
+   * Take a form from the server and make it the state of this screen.
+   *
+   * Every call that writes answers with the whole form, so this is the only
+   * place the boxes are filled. Patching them from what was typed would let
+   * the screen disagree with the record it has just written.
+   */
+  const load = useCallback((loaded: ResultForm) => {
+    setForm(loaded);
+    setValues(Object.fromEntries(loaded.analytes.map((item) => [item.id, item.current])));
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     void lab
       .resultForm(row.id)
       .then((loaded) => {
-        if (cancelled) return;
-        setForm(loaded);
-        setValues(Object.fromEntries(loaded.analytes.map((item) => [item.id, item.current])));
+        if (!cancelled) load(loaded);
       })
       .catch((exc: unknown) => {
         if (!cancelled) onError(messageFrom(exc));
@@ -777,7 +875,7 @@ function ResultDialog({
     return () => {
       cancelled = true;
     };
-  }, [row.id, onError]);
+  }, [row.id, onError, load]);
 
   const save = () => {
     // Only what was actually typed. Sending the empty boxes as well would
@@ -794,10 +892,55 @@ function ResultDialog({
     void lab
       .enterResults(row.id, filled, note)
       .then((saved) => {
-        setForm(saved);
-        setValues(Object.fromEntries(saved.analytes.map((item) => [item.id, item.current])));
+        load(saved);
         setNote("");
         setJustSaved(true);
+        onSaved();
+      })
+      .catch((exc: unknown) => onError(messageFrom(exc)))
+      .finally(() => setBusy(false));
+  };
+
+  const release = () => {
+    setBusy(true);
+    void lab
+      .verifyResults(row.id, releaseNote, confirmSelf)
+      .then((saved) => {
+        load(saved);
+        setReleaseNote("");
+        setConfirmSelf(false);
+        setJustReleased(true);
+        onSaved();
+      })
+      .catch((exc: unknown) => onError(messageFrom(exc)))
+      .finally(() => setBusy(false));
+  };
+
+  const saveAmendment = () => {
+    // Only what differs from what is on the report. The server skips
+    // unchanged values too, but asking it to version "180 became 180" and
+    // then being told there was nothing to do is a worse way to find out.
+    const onReport = new Map((form?.analytes ?? []).map((item) => [item.id, item.current]));
+    const changed = Object.fromEntries(
+      Object.entries(values).filter(
+        ([id, value]) => value.trim() !== "" && value.trim() !== onReport.get(id),
+      ),
+    );
+    if (Object.keys(changed).length === 0) {
+      onError("Change a value before saving the amendment.");
+      return;
+    }
+    if (reason.trim() === "") {
+      onError("Say what is being corrected and why.");
+      return;
+    }
+    setBusy(true);
+    void lab
+      .amendResults(row.id, changed, reason)
+      .then((saved) => {
+        load(saved);
+        setReason("");
+        setAmending(false);
         onSaved();
       })
       .catch((exc: unknown) => onError(messageFrom(exc)))
@@ -807,6 +950,10 @@ function ResultDialog({
   const criticals = (form?.results ?? []).filter((result) =>
     CRITICAL_FLAGS.includes(result.flag_level),
   );
+  const blocked = form?.self_verification.blocked ?? false;
+  const overridable = form?.self_verification.override_available ?? false;
+  const mayPressRelease = (form?.may_verify ?? false) && (!blocked || (overridable && confirmSelf));
+  const editable = amending || (form?.may_enter ?? false);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 sm:items-center sm:p-6">
@@ -825,8 +972,55 @@ function ResultDialog({
           </p>
         ) : (
           <div className="space-y-4 px-4 pb-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={form.status === "verified" ? "stable" : "warning"}>
+                {form.status_label}
+              </Badge>
+              {form.verification.amendment_count > 0 && (
+                <Badge tone="critical">
+                  Amended {form.verification.amendment_count}{" "}
+                  {form.verification.amendment_count === 1 ? "time" : "times"}
+                </Badge>
+              )}
+            </div>
+
+            {form.verification.verified_at !== null && (
+              <div className="rounded-[var(--radius-card)] bg-slate-50 p-3 dark:bg-slate-950/40">
+                <p className="text-sm text-slate-700 dark:text-slate-300">
+                  Released by{" "}
+                  <span className="font-semibold">
+                    {form.verification.verified_by_name || "the laboratory"}
+                  </span>{" "}
+                  on {new Date(form.verification.verified_at).toLocaleString()}.
+                </p>
+                {form.verification.note && (
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                    {form.verification.note}
+                  </p>
+                )}
+                {/* Said out loud on the report rather than left in an audit
+                 * log. A single-handed release is not misconduct, but the
+                 * next person to read this is entitled to know. */}
+                {form.verification.self_verified && (
+                  <p className="mt-1 flex items-start gap-1.5 text-xs font-semibold text-warning-ink dark:text-warning">
+                    <IconWarning className="mt-0.5 size-3.5 shrink-0" />
+                    Released by the person who entered it.{" "}
+                    {form.verification.self_verified_reason}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {justReleased && (
+              <div className="rounded-[var(--radius-card)] bg-stable-soft p-3 ring-1 ring-stable/40 dark:bg-stable/15">
+                <p className="text-sm font-semibold text-stable-ink dark:text-stable">
+                  Released. The ward can read this report now.
+                </p>
+              </div>
+            )}
+
             {justSaved && criticals.length > 0 && (
-              <div className="rounded-[var(--radius-card)] bg-critical-wash p-3 ring-1 ring-critical/40">
+              <div className="rounded-[var(--radius-card)] bg-critical-soft p-3 ring-1 ring-critical/40 dark:bg-critical/15">
                 <p className="flex items-start gap-1.5 text-sm font-semibold text-critical-ink dark:text-critical">
                   <IconWarning className="mt-0.5 size-4 shrink-0" />
                   {criticals.length === 1
@@ -834,8 +1028,8 @@ function ResultDialog({
                     : `${criticals.length} critical results. The doctor who ordered them has been alerted.`}
                 </p>
                 <p className="mt-1 text-xs text-critical-ink/80 dark:text-critical/80">
-                  They were told before a supervisor checked these, which is why the alert
-                  says so. Ring the ward as well if you cannot see it acknowledged.
+                  They were told before a supervisor checked these, which is why the alert says
+                  so. Ring the ward as well if you cannot see it acknowledged.
                 </p>
               </div>
             )}
@@ -847,16 +1041,16 @@ function ResultDialog({
                   analyte={analyte}
                   value={values[analyte.id] ?? ""}
                   result={form.results.find((item) => item.analyte === analyte.id)}
-                  disabled={!form.may_enter || busy}
+                  disabled={!editable || busy}
                   onChange={(next) => {
                     setJustSaved(false);
-                    setValues((current) => ({ ...current, [analyte.id]: next }));
+                    setValues((held) => ({ ...held, [analyte.id]: next }));
                   }}
                 />
               ))}
             </ul>
 
-            {form.may_enter && (
+            {form.may_enter && !amending && (
               <Field
                 label="Note for the report"
                 hint="Optional. Haemolysed sample, repeat run, and so on."
@@ -870,21 +1064,104 @@ function ResultDialog({
               </Field>
             )}
 
+            {amending && (
+              <Field
+                label="What is being corrected, and why"
+                hint="Printed on the amended report and sent to the doctor who ordered it."
+              >
+                <input
+                  className={inputClass}
+                  value={reason}
+                  maxLength={300}
+                  placeholder="Run on the wrong dilution; repeated."
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              </Field>
+            )}
+
+            {form.may_verify && blocked && (
+              <div
+                className={cn(
+                  "rounded-[var(--radius-card)] p-3 ring-1",
+                  overridable
+                    ? "bg-warning-soft ring-warning/40 dark:bg-warning/15"
+                    : "bg-critical-soft ring-critical/40 dark:bg-critical/15",
+                )}
+              >
+                <p
+                  className={cn(
+                    "flex items-start gap-1.5 text-sm font-semibold",
+                    overridable
+                      ? "text-warning-ink dark:text-warning"
+                      : "text-critical-ink dark:text-critical",
+                  )}
+                >
+                  <IconWarning className="mt-0.5 size-4 shrink-0" />
+                  {form.self_verification.message}
+                </p>
+                {overridable && (
+                  <label className="mt-2 flex items-start gap-2 text-sm text-warning-ink dark:text-warning">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-4"
+                      checked={confirmSelf}
+                      disabled={busy}
+                      onChange={(event) => setConfirmSelf(event.target.checked)}
+                    />
+                    <span>
+                      I am releasing results I entered myself, because there is no other
+                      supervisor here to check them.
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
+
+            {form.may_verify && !blocked && (
+              <Field label="Note on release" hint="Optional. Seen by anyone reading the report.">
+                <input
+                  className={inputClass}
+                  value={releaseNote}
+                  maxLength={300}
+                  onChange={(event) => setReleaseNote(event.target.value)}
+                />
+              </Field>
+            )}
+
             <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="secondary" onClick={onClose} disabled={busy}>
-                Close
+              <Button
+                variant="secondary"
+                onClick={amending ? () => setAmending(false) : onClose}
+                disabled={busy}
+              >
+                {amending ? "Cancel amendment" : "Close"}
               </Button>
-              {form.may_enter && (
+              {form.may_enter && !amending && (
                 <Button variant="primary" onClick={save} disabled={busy}>
                   {busy ? "Saving…" : "Save results"}
                 </Button>
               )}
+              {form.may_verify && (
+                <Button variant="primary" onClick={release} disabled={busy || !mayPressRelease}>
+                  {busy ? "Releasing…" : "Release report"}
+                </Button>
+              )}
+              {form.may_amend && !amending && (
+                <Button variant="secondary" onClick={() => setAmending(true)} disabled={busy}>
+                  Amend
+                </Button>
+              )}
+              {amending && (
+                <Button variant="primary" onClick={saveAmendment} disabled={busy}>
+                  {busy ? "Saving…" : "Save amendment"}
+                </Button>
+              )}
             </div>
 
-            {!form.may_enter && (
+            {!editable && !form.may_verify && !form.may_amend && (
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 {form.status === "verified"
-                  ? "This report has been verified. Correcting it now needs an amendment."
+                  ? "This report has been released. Correcting a number now needs an amendment, which only a supervisor can make."
                   : "Your role can read these results but not enter them."}
               </p>
             )}
@@ -964,6 +1241,38 @@ function AnalyteBox({
           </Badge>
         )}
       </div>
+
+      {result !== undefined && result.history.length > 0 && (
+        <ol className="mt-2 space-y-1 border-t border-slate-200 pt-2 dark:border-slate-800">
+          {result.history.map((version) => (
+            <SupersededValue key={version.id} version={version} />
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}
+
+/**
+ * What this analyte used to say.
+ *
+ * Struck through rather than hidden behind a "history" link. A doctor who
+ * prescribed against the old number has to see that it was the old number,
+ * and a link is a thing nobody clicks.
+ */
+function SupersededValue({ version }: { version: ResultVersion }) {
+  return (
+    <li className="text-xs text-slate-500 dark:text-slate-400">
+      <span className="numeric line-through">
+        {version.value} {version.unit}
+      </span>{" "}
+      {version.flag_marker && <span className="font-semibold">{version.flag_marker}</span>}{" "}
+      <span>
+        &mdash; version {version.version}, entered by{" "}
+        {version.entered_by_name || "the laboratory"}. Replaced by{" "}
+        {version.superseded_by_name || "the laboratory"} on{" "}
+        {new Date(version.superseded_at).toLocaleString()}: {version.reason}
+      </span>
     </li>
   );
 }

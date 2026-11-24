@@ -385,9 +385,15 @@ permissions:
       The supervisor both enters and verifies, which is correct: in a small
       laboratory they are the second pair of eyes and also work the bench.
       The control is on the RESULT, not the role - one person must never
-      verify a result they entered themselves. That is an object-level rule
-      (verifier != enterer) and it arrives with the lab module at milestone 7,
-      because it needs the LabResult model to attach to.
+      verify a result they entered themselves. Implemented at milestone 7c-2
+      in apps/laboratory/verification.py rather than as a django-rules
+      predicate, because it is not a yes/no: it is blocked by default and
+      overridable where no second holder of this code works at that branch,
+      and the override is recorded on the report. A rule that a lone
+      supervisor cannot obey at two in the morning is a rule answered by
+      signing in as somebody else, which is worse and invisible.
+      This code also gates amending a released report: replacing a number a
+      doctor has read is the same authority as releasing one.
 
   lab.catalogue.manage:
     allow: [owner, lab_supervisor]

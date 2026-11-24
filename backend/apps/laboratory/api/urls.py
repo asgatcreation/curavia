@@ -75,6 +75,20 @@ urlpatterns = [
         result_views.EnterResultsView.as_view(),
         name="lab-result-enter",
     ),
+    # Releasing a report, and replacing a number on a released one. Separate
+    # routes rather than a status field on the enter call: these are
+    # different acts by a different person, and a PATCH that could set
+    # "verified" would make releasing a report look like editing a record.
+    path(
+        "lab/requests/<uuid:pk>/results/verify/",
+        result_views.VerifyResultsView.as_view(),
+        name="lab-result-verify",
+    ),
+    path(
+        "lab/requests/<uuid:pk>/results/amend/",
+        result_views.AmendResultsView.as_view(),
+        name="lab-result-amend",
+    ),
     path(
         "lab/patients/<uuid:pk>/results/",
         result_views.PatientResultsView.as_view(),
