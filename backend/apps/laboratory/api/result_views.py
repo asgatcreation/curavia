@@ -186,7 +186,7 @@ class VerifyInputSerializer(serializers.Serializer):
     release_without_second_check = serializers.BooleanField(required=False, default=False)
 
 
-class AmendInputSerializer(serializers.Serializer):
+class AmendResultsInputSerializer(serializers.Serializer):
     values = serializers.DictField(child=serializers.CharField(allow_blank=True))
     reason = serializers.CharField()
 
@@ -445,11 +445,11 @@ class AmendResultsView(CuraviaAPIView):
 
     @extend_schema(
         operation_id="lab_result_amend",
-        request=AmendInputSerializer,
+        request=AmendResultsInputSerializer,
         responses={200: ResultFormSerializer, 400: ResultMessageSerializer},
     )
     def post(self, request: CuraviaRequest, pk: str) -> Response:
-        form = AmendInputSerializer(data=request.data)
+        form = AmendResultsInputSerializer(data=request.data)
         form.is_valid(raise_exception=True)
         row = get_object_or_404(_request_queryset(), pk=pk)
 

@@ -757,7 +757,9 @@ def test_a_scientist_cannot_release_or_amend_a_report(
     client = as_staff(scientist, branch=hospital.main_branch, organisation=hospital.organisation)
 
     assert (
-        client.post(reverse("api:v1:lab-result-verify", args=[request.pk]), {}, format="json").status_code
+        client.post(
+            reverse("api:v1:lab-result-verify", args=[request.pk]), {}, format="json"
+        ).status_code
         == 403
     )
     assert (

@@ -59,7 +59,16 @@ def _empty_outboxes():
 
 
 def next_weekday(weekday: int) -> dt.date:
-    day = timezone.localdate() + dt.timedelta(days=1)
+    """
+    The next such weekday that is at least two days away.
+
+    Two, not one. The day-before reminder for an appointment tomorrow is due
+    today, and `schedule_for` quite rightly refuses to queue a send time that
+    has already gone by. So every test here that expects a day_before job
+    failed on Mondays and passed on the other six days - locally it looked
+    settled for a fortnight, and CI caught it on a Monday afternoon.
+    """
+    day = timezone.localdate() + dt.timedelta(days=2)
     while day.weekday() != weekday:
         day += dt.timedelta(days=1)
     return day

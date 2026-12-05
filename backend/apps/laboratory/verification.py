@@ -106,16 +106,25 @@ def other_verifier(*, organisation_id, branch_id, exclude_user_id) -> bool:
     Two queries rather than a join through a JSON column, because the roles
     that hold the code are a handful of rows and the readable version of this
     is the one that will still be right after the next role is added.
+
+    Both go through the **scoped** managers. This looks like the sort of
+    staff-list question that needs the escape hatch - ``User.permission_codes``
+    uses it - but that one is the bootstrap that establishes the scope in the
+    first place. This runs long afterwards, inside the scope the release
+    itself is happening in, and a hospital's own staff list is exactly what
+    the ordinary manager is for. The ``organisation_id`` filter is left in as
+    well: it is what the scope already enforces, written down where the
+    question is asked.
     """
     roles = [
         role.pk
-        for role in Role.unscoped.filter(organisation_id=organisation_id)
+        for role in Role.objects.filter(organisation_id=organisation_id)
         if VERIFY_CODE in (role.permissions or [])
     ]
     if not roles:
         return False
 
-    candidates = StaffMembership.unscoped.filter(
+    candidates = StaffMembership.objects.filter(
         organisation_id=organisation_id,
         is_active=True,
         roles__in=roles,
