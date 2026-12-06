@@ -1,6 +1,12 @@
 # Milestone 1 — Decisions
 
-Status: **signed off, 17 October 2026.** Nothing is installed or committed yet.
+Status: **signed off, 17 October 2026.** When this was written, nothing had been installed or committed.
+
+> **Read this as the record of the decisions, not as the current state.** All four still stand.
+> Building has since reached milestone 7c-2. Current status is in `README.md`; the remaining work is in `06-whats-left.md`.
+> Two things in this document have not happened yet:
+> - **`render.yaml` and `fly.toml`.** §3 says they are written at milestone 2. They are not: `infra/` holds only the Dockerfile, a Procfile and the compose file. They are written at milestone 9.
+> - **The two database roles.** ADR 0002 needs them before row-level security is switched on.
 
 ## The four decisions, settled
 

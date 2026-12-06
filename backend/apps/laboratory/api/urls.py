@@ -89,6 +89,14 @@ urlpatterns = [
         result_views.AmendResultsView.as_view(),
         name="lab-result-amend",
     ),
+    # The report as paper. A GET at a .pdf path for the same reason the label
+    # routes are: a browser opens it in a tab and the print dialogue is the
+    # operating system's.
+    path(
+        "lab/requests/<uuid:pk>/report.pdf",
+        result_views.ResultReportView.as_view(),
+        name="lab-result-report",
+    ),
     path(
         "lab/patients/<uuid:pk>/results/",
         result_views.PatientResultsView.as_view(),

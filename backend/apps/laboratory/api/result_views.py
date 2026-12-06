@@ -17,16 +17,21 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.http import HttpResponse
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from apps.core import audit
 from apps.core.api.base import CuraviaAPIView
 from apps.core.api.types import CuraviaRequest
 from apps.core.permissions import HasPermission
-from apps.laboratory import ranges, results, verification
+from apps.core.request_context import as_audit_kwargs
+from apps.documents import service as documents
+from apps.laboratory import ranges, report, results, verification
+from apps.laboratory.api.worklist_views import PdfRenderer
 from apps.laboratory.models import LabRequest, RequestStatus, Result, ResultVersion
 
 READ = ["lab.order.view"]
@@ -304,7 +309,7 @@ def _form_payload(
 
 def _request_queryset():
     return LabRequest.objects.select_related(
-        "patient", "panel", "sample", "order", "verified_by", "requested_by"
+        "patient", "panel", "sample", "order", "verified_by", "requested_by", "report"
     )
 
 
@@ -408,6 +413,7 @@ class VerifyResultsView(CuraviaAPIView):
                 actor=request.user,
                 note=form.validated_data.get("note", ""),
                 allow_self=form.validated_data.get("release_without_second_check", False),
+                membership=request.membership,
             )
         except verification.SelfVerificationRefused as exc:
             return Response(
@@ -459,6 +465,7 @@ class AmendResultsView(CuraviaAPIView):
                 values=form.validated_data["values"],
                 reason=form.validated_data["reason"],
                 actor=request.user,
+                membership=request.membership,
             )
         except verification.VerificationError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -505,3 +512,70 @@ class PatientResultsView(CuraviaAPIView):
                 for row in rows
             ]
         )
+
+
+class ResultReportView(CuraviaAPIView):
+    """
+    The released report as a PDF.
+
+    A ``GET``, so the browser opens it in a tab and the print dialogue is
+    the operating system's - the same reasoning as the sample labels, and
+    the same reason a ward with a printer needs nothing installed.
+
+    Gated on ``lab.order.view``, not on the verify permission. The people
+    who print a report are the ward clerk, the doctor and the records
+    office, and none of them releases results. What stops an unchecked
+    report leaving the building is the status check below, not the
+    permission.
+
+    409 rather than 404 for an unreleased request: the test exists and the
+    caller may read it, but there is no paper for it yet, and a screen that
+    was told "not found" would show the wrong message to somebody looking
+    at the request in front of them.
+    """
+
+    permission_classes = [IsAuthenticated, HasPermission]
+    required_permissions = READ
+    renderer_classes = [PdfRenderer]
+
+    @extend_schema(
+        operation_id="lab_result_report",
+        responses={(200, "application/pdf"): bytes, 409: ResultMessageSerializer},
+    )
+    def get(self, request: CuraviaRequest, pk: str) -> HttpResponse:
+        row = get_object_or_404(_request_queryset(), pk=pk)
+        if not row.is_released:
+            return HttpResponse(
+                "That report has not been checked and released yet, so there is nothing to print.",
+                status=status.HTTP_409_CONFLICT,
+                content_type="text/plain; charset=utf-8",
+            )
+
+        token = row.report.token if row.report and row.report.is_issued else ""
+        pdf = report.render_pdf(row, verify_url=documents.public_verify_url(token))
+        report.mark_printed(row, actor=request.user)
+
+        audit.record(
+            "lab.report.printed",
+            actor=request.user,
+            organisation_id=row.organisation_id,
+            object_type="laboratory.LabRequest",
+            object_id=row.pk,
+            patient_id=row.patient_id,
+            changes={
+                "panel": row.panel.code,
+                "accession": row.sample.accession if row.sample else "",
+                "reference": row.report.reference if row.report else "",
+                "version": row.amendment_count + 1,
+                "copy": row.report_print_count,
+            },
+            **as_audit_kwargs(),
+        )
+
+        name = row.sample.accession if row.sample else str(row.pk)
+        response = HttpResponse(pdf, content_type="application/pdf")
+        response["Content-Disposition"] = f'inline; filename="{name}.pdf"'
+        # A patient's results on paper. Never cached by a proxy or a shared
+        # browser - the same rule the label PDF follows.
+        response["Cache-Control"] = "no-store, private"
+        return response

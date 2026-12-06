@@ -265,6 +265,15 @@ class DocumentTemplate:
     version: int = 1
     #: Fields that must be filled in before it can be signed.
     required: tuple[str, ...] = field(default_factory=tuple)
+    #: Issued by another part of the system, not written by a clinician.
+    #:
+    #: The laboratory report is the first of these: it is issued by the act of
+    #: releasing results, and its fields are filled in from the report rather
+    #: than typed. It is kept out of ``document_catalogue()`` so it never
+    #: appears in the list of documents a doctor can start writing - a blank
+    #: laboratory report with no results behind it is not a thing that should
+    #: be possible to create.
+    issued_by_system: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -368,13 +377,50 @@ DOCUMENT_TEMPLATES: tuple[DocumentTemplate, ...] = (
         ),
         public_description="Confirmation that the patient attended on a stated date.",
     ),
+    DocumentTemplate(
+        key="lab_report",
+        name="Laboratory report",
+        summary="Results released by the laboratory, as handed over on paper.",
+        # Filled in by the release, not by a person. The accession number is
+        # here because it is the one identifier printed on both the tube and
+        # the report, and it is what a ward rings up about.
+        fields=(
+            ("panel", "Test"),
+            ("accession", "Laboratory number"),
+            ("collected_on", "Sample taken"),
+            ("version", "Report version"),
+        ),
+        fixed_text=(
+            "These results were checked and released by the member of staff "
+            "named on this report. A result released without a second "
+            "supervisor's check says so on its face.",
+            "A laboratory result is interpreted alongside the patient's "
+            "condition. A value outside the reference range is not by itself "
+            "a diagnosis.",
+        ),
+        # Says that a report exists and that this hospital released it. Not
+        # one number, because the person scanning a QR code on a report may
+        # be an employer holding paper the patient was asked to produce.
+        public_description=(
+            "A laboratory report. The results themselves are confidential to "
+            "the patient and are not shown here."
+        ),
+        issued_by_system=True,
+    ),
 )
 
 _DOCUMENT_BY_KEY = {template.key: template for template in DOCUMENT_TEMPLATES}
 
 
 def document_catalogue() -> list[dict]:
-    return [template.as_dict() for template in DOCUMENT_TEMPLATES]
+    """
+    The documents a clinician can start writing.
+
+    System-issued ones are left out. They are still reachable by key, so
+    ``document_template("lab_report")`` works and the verification page can
+    name them.
+    """
+    return [template.as_dict() for template in DOCUMENT_TEMPLATES if not template.issued_by_system]
 
 
 def document_template(key: str) -> DocumentTemplate | None:

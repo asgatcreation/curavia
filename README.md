@@ -18,12 +18,17 @@ Designed and built by **Akanji Oluwaseun Gabriel** ([@asgatcreation](https://git
 
 </div>
 
-> **🚧 In development — milestone 2 of 15.**
-> The foundations are built: multi-hospital tenancy, staff accounts with mandatory
-> two-factor authentication, roles with object-level permissions, and a hash-chained
-> audit log, with the test suites that prove each of them. The hospital screens,
-> the live demo and the screenshots arrive in later milestones — see
-> [the build plan](docs/03-build-plan.md).
+> **🚧 In development — milestone 7 of 15 (the laboratory).**
+> Built so far:
+> - **Foundations:** multi-hospital tenancy, roles with object-level permissions and a hash-chained audit log, each with the test suites that prove it.
+> - **Onboarding:** the setup wizard, staff invitations and spreadsheet import.
+> - **Patients:** records, duplicate detection and merge.
+> - **The day's flow:** appointments, reminders, and the live journey board and waiting-room screen.
+> - **Clinical:** triage with NEWS2; signed and versioned consultation notes, ICD diagnoses, orders and referrals; QR-verifiable certificates; the ward task list and handover.
+> - **The laboratory:** from the catalogue and barcode labels to results, critical alerts, release and amendment.
+>
+> Pharmacy, billing, the live demo and the screenshots come next. See
+> [what is left](docs/06-whats-left.md) and [the build plan](docs/03-build-plan.md).
 >
 > **All data in this repository, its tests and its demo is synthetic.** No real
 > patient information is used anywhere.
@@ -294,8 +299,8 @@ Free instances also have no background worker service at all, which is why both
 processes share a container.
 
 This is right for a portfolio demonstration and **wrong for a hospital with
-real patients.** The Dockerfile, `render.yaml` and `fly.toml` are all written,
-so moving to Fly.io (~$5/month) or Render paid (~$14/month) is a config change
+real patients.** The Dockerfile is written; `render.yaml` and `fly.toml` are written at the first deploy (milestone 9),
+so moving to Fly.io (~$5/month) or Render paid (~$14/month) will be a config change
 and a deploy. Reasoning and the exact figures are in
 [docs/00-decisions.md §3](docs/00-decisions.md).
 
@@ -307,15 +312,18 @@ and a deploy. Reasoning and the exact figures are in
 | [docs/01-data-model.md](docs/01-data-model.md) | The five load-bearing ideas, then every entity |
 | [docs/02-tenancy-and-permissions.md](docs/02-tenancy-and-permissions.md) | Tenancy layers, the four permission checks, break-the-glass, audit |
 | [docs/03-build-plan.md](docs/03-build-plan.md) | 15 milestones across four phases, and the testing strategy |
+| [docs/04-visual-direction.md](docs/04-visual-direction.md) | The design language, and where every screen stands |
+| [docs/05-accounts-and-keys.md](docs/05-accounts-and-keys.md) | Every outside account and key, what it costs and when it is needed |
+| [docs/06-whats-left.md](docs/06-whats-left.md) | The remaining work in build order, and known debts |
 | [docs/permissions-matrix.yml](docs/permissions-matrix.yml) | Who can do what, and why |
 | [docs/adr/](docs/adr/) | Architecture decision records |
 | [SECURITY.md](SECURITY.md) | Reporting, what the system does, and known limitations |
 
 ## Roadmap
 
-**Phase A — core hospital.** Foundations ✅ · visual direction · onboarding and
-setup wizard · patients, appointments and the live journey board · triage and
-EMR · lab, radiology, pharmacy, stores · billing and cashier · demo data and
+**Phase A — core hospital.** Foundations ✅ · visual direction ✅ · onboarding and
+setup wizard ✅ · patients, appointments and the live journey board ✅ · triage and
+EMR ✅ · lab 🚧, radiology, pharmacy, stores · billing and cashier · demo data and
 first deploy.
 
 **Phase B — full hospital and the SaaS business.** Wards with bed board and

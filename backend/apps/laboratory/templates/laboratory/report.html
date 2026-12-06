@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ test.panel }} {{ sample.accession }}</title>
+<meta name="robots" content="noindex, nofollow">
+
+{% comment %}
+  A laboratory report on A4, rendered through WeasyPrint.
+
+  Written for the worst printer in the hospital. No colour carries meaning:
+  the flag column is a letter, a critical value gets the word as well, and
+  the only tint on the page is a light rule. A report whose meaning depends
+  on a cartridge is a report that will be misread on the ward where the
+  cartridge has run out.
+
+  Absolute units and no JavaScript, like documents/printable.html, so the
+  server and a browser produce the same page.
+
+  The table repeats its header on a second page, which matters: a full blood
+  count plus electrolytes runs past one sheet, and a column of bare numbers
+  with no heading above them is how a sodium gets read as a potassium.
+{% endcomment %}
+
+<style>
+  @page {
+    size: A4;
+    margin: 14mm 14mm 16mm;
+    @bottom-center {
+      content: "Page " counter(page) " of " counter(pages);
+      font-family: Arial, sans-serif; font-size: 7.5pt; color: #4b5563;
+    }
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0; color: #111827; background: #fff;
+    font: 400 10pt/1.45 Georgia, "Times New Roman", serif;
+  }
+  .sans { font-family: Arial, Helvetica, sans-serif; }
+
+  /* ---------------------------------------------------------------- head */
+  .letterhead {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 10mm; padding-bottom: 4mm; border-bottom: 1.5pt solid #0f766e;
+  }
+  .hospital { font-size: 15pt; font-weight: 700; margin: 0 0 1mm; }
+  .address { margin: 0; color: #4b5563; font-size: 8.5pt; line-height: 1.4; }
+  .qr { width: 24mm; flex: 0 0 24mm; text-align: center; }
+  .qr svg { width: 24mm; height: 24mm; display: block; }
+  .qr .cap {
+    margin: 1mm 0 0; font-family: Arial, sans-serif;
+    font-size: 6pt; line-height: 1.25; color: #4b5563;
+  }
+
+  h1 {
+    margin: 6mm 0 1mm; font-size: 13pt; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .06em; text-align: center;
+  }
+  .accession {
+    margin: 0 0 5mm; text-align: center; color: #4b5563;
+    font-family: "Courier New", monospace; font-size: 10pt; letter-spacing: .08em;
+  }
+
+  /* ------------------------------------------------------------- banners */
+  .banner {
+    margin: 0 0 4mm; padding: 2.5mm 3.5mm; border: 1pt solid #111827;
+    font-family: Arial, sans-serif; font-size: 9pt; line-height: 1.4;
+  }
+  .banner strong { text-transform: uppercase; letter-spacing: .04em; }
+  .banner.amended { border-color: #9a3412; }
+  .banner.critical { border-color: #be123c; border-width: 1.5pt; }
+
+  /* --------------------------------------------------------------- facts */
+  .facts { display: flex; gap: 6mm; margin-bottom: 5mm; }
+  .facts table { width: 50%; border-collapse: collapse; }
+  .facts th, .facts td {
+    text-align: left; vertical-align: top; padding: 1.2mm 0;
+    border-bottom: .4pt solid #e5e7eb; font-size: 9pt;
+  }
+  .facts th { width: 28mm; font-weight: 400; color: #4b5563; }
+  .facts td { font-weight: 700; }
+
+  /* ------------------------------------------------------------- results */
+  table.results { width: 100%; border-collapse: collapse; margin-bottom: 5mm; }
+  table.results thead th {
+    text-align: left; padding: 1.8mm 2mm; font-family: Arial, sans-serif;
+    font-size: 8pt; text-transform: uppercase; letter-spacing: .06em;
+    color: #111827; border-bottom: 1pt solid #111827;
+  }
+  table.results tbody td {
+    padding: 1.8mm 2mm; border-bottom: .4pt solid #e5e7eb;
+    font-size: 10pt; vertical-align: top;
+  }
+  table.results tbody tr { page-break-inside: avoid; }
+  .col-value { text-align: right; width: 24mm; font-weight: 700; }
+  .col-unit { width: 20mm; color: #4b5563; font-size: 9pt; }
+  .col-flag { width: 10mm; text-align: center; }
+  .col-band { width: 42mm; color: #4b5563; font-size: 9pt; }
+  .flag {
+    font-family: Arial, sans-serif; font-weight: 700; font-size: 9pt;
+    letter-spacing: .02em;
+  }
+  .flag.hard { border: 1pt solid #111827; padding: .3mm 1mm; }
+  .said { display: block; font-family: Arial, sans-serif; font-size: 7.5pt;
+          color: #4b5563; letter-spacing: .04em; text-transform: uppercase; }
+  .rowname .code { color: #4b5563; font-size: 8pt; }
+  .rownote { margin: .6mm 0 0; font-size: 8.5pt; color: #4b5563; }
+
+  /* --------------------------------------------------------- provenance */
+  .provenance {
+    margin-top: 4mm; padding-top: 3mm; border-top: .5pt solid #d1d5db;
+    font-family: Arial, sans-serif; font-size: 8.5pt; line-height: 1.5;
+    color: #374151;
+  }
+  .provenance p { margin: 0 0 1.2mm; }
+  .signature { margin-top: 8mm; page-break-inside: avoid; }
+  .rule { width: 64mm; border-top: .75pt solid #111827; margin-bottom: 1.2mm; }
+  .signature p { margin: 0; font-size: 9.5pt; line-height: 1.4; }
+  .signature p:first-of-type { font-weight: 700; }
+
+  footer {
+    margin-top: 7mm; padding-top: 2.5mm; border-top: .5pt solid #d1d5db;
+    color: #4b5563; font-size: 7.5pt; line-height: 1.45;
+    font-family: Arial, sans-serif;
+  }
+  footer code { font-size: 7.5pt; }
+  .fixed { margin: 4mm 0 0; }
+  .fixed p { margin: 0 0 1.5mm; color: #4b5563; font-size: 8.5pt;
+             font-family: Arial, sans-serif; line-height: 1.45; }
+</style>
+</head>
+<body>
+
+<header class="letterhead">
+  <div>
+    <p class="hospital">{{ letterhead.hospital }}</p>
+    <p class="address">
+      {% if letterhead.branch %}{{ letterhead.branch }}<br>{% endif %}
+      {% if letterhead.address %}{{ letterhead.address|linebreaksbr }}<br>{% endif %}
+      {% if letterhead.lga %}{{ letterhead.lga }}{% if letterhead.state %}, {% endif %}{% endif %}{{ letterhead.state }}
+      {% if letterhead.phone %}<br>{{ letterhead.phone }}{% endif %}
+      {% if letterhead.email %}<br>{{ letterhead.email }}{% endif %}
+    </p>
+  </div>
+  {% if qr %}
+    <div class="qr">
+      {{ qr|safe }}
+      <p class="cap">Scan to check this report</p>
+    </div>
+  {% endif %}
+</header>
+
+<h1>Laboratory report</h1>
+<p class="accession">
+  {{ sample.accession }}{% if reference %} &middot; {{ reference }}{% endif %}
+</p>
+
+{% if has_critical %}
+  <p class="banner critical sans">
+    <strong>Critical result</strong> &mdash; a value on this report is outside
+    the critical range. The ordering doctor was told at the bench, before this
+    report was checked.
+  </p>
+{% endif %}
+
+{% if is_amended %}
+  <p class="banner amended sans">
+    <strong>Amended report &mdash; version {{ version }}</strong><br>
+    This replaces every earlier copy. If you are holding a printout of an
+    earlier version, destroy it: the figures on it have been corrected.
+  </p>
+{% endif %}
+
+<div class="facts">
+  <table>
+    <tr><th>Patient</th><td>{{ patient.name }}</td></tr>
+    <tr><th>Hospital no.</th><td>{{ patient.mrn }}</td></tr>
+    {% if patient.date_of_birth %}
+      <tr><th>Date of birth</th><td>{{ patient.date_of_birth|date:"j M Y" }}{% if patient.age %} ({{ patient.age }}){% endif %}</td></tr>
+    {% elif patient.age %}
+      <tr><th>Age</th><td>{{ patient.age }}</td></tr>
+    {% endif %}
+    {% if patient.sex %}<tr><th>Sex</th><td>{{ patient.sex }}</td></tr>{% endif %}
+  </table>
+  <table>
+    <tr><th>Test</th><td>{{ test.panel }}</td></tr>
+    {% if sample.specimen %}<tr><th>Specimen</th><td>{{ sample.specimen }}</td></tr>{% endif %}
+    {% if sample.collected_at %}
+      <tr><th>Taken</th><td>{{ sample.collected_at|date:"j M Y, H:i" }}</td></tr>
+    {% endif %}
+    {% if sample.received_at %}
+      <tr>
+        <th>Received</th>
+        <td>{{ sample.received_at|date:"j M Y, H:i" }}{% if sample.transit_minutes %} ({{ sample.transit_minutes }} min in transit){% endif %}</td>
+      </tr>
+    {% endif %}
+    <tr><th>Requested by</th><td>{{ test.requested_by|default:"&mdash;" }}</td></tr>
+  </table>
+</div>
+
+<table class="results">
+  <thead>
+    <tr>
+      <th>Test</th>
+      <th class="col-value">Result</th>
+      <th class="col-unit">Unit</th>
+      <th class="col-flag">Flag</th>
+      <th class="col-band">Reference range</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+      <tr>
+        <td class="rowname">
+          {{ row.name }} <span class="code">{{ row.code }}</span>
+          {% if row.note %}<p class="rownote">{{ row.note }}</p>{% endif %}
+        </td>
+        <td class="col-value">{{ row.value }}</td>
+        <td class="col-unit">{{ row.unit }}</td>
+        <td class="col-flag">
+          {% if row.marker %}
+            <span class="flag{% if row.is_critical %} hard{% endif %}">{{ row.marker }}</span>
+          {% endif %}
+        </td>
+        <td class="col-band">
+          {{ row.band|default:"&mdash;" }}
+          {% if row.word %}<span class="said">{{ row.word }}</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<div class="provenance">
+  {% if sample.collected_by %}<p>Sample taken by {{ sample.collected_by }}.</p>{% endif %}
+  {% if release.entered_by %}
+    <p>Results entered by {{ release.entered_by|join:", " }}.</p>
+  {% endif %}
+  {% if release.released_at %}
+    <p>
+      Checked and released by {{ release.released_by }} on
+      {{ release.released_at|date:"j M Y, H:i" }}.
+    </p>
+  {% endif %}
+  {% if release.self_verified %}
+    <p><strong>Released by the person who entered it.</strong> {{ release.self_verified_reason }}</p>
+  {% endif %}
+  {% if release.note %}<p>{{ release.note }}</p>{% endif %}
+</div>
+
+{% if signature %}
+  <div class="signature">
+    <div class="rule"></div>
+    {% for line in signature %}<p>{{ line }}</p>{% endfor %}
+  </div>
+{% endif %}
+
+<div class="fixed">
+  <p>
+    A laboratory result is read alongside the patient's condition. A value
+    outside the reference range is not by itself a diagnosis.
+  </p>
+  {% if rows %}
+    <p>
+      Reference ranges are those that applied to this patient's age and sex on
+      the day the sample was taken, as recorded with each result.
+    </p>
+  {% endif %}
+</div>
+
+<footer>
+  {% if verify_url %}
+    Check this report at <code>{{ verify_url }}</code>, or scan the code above.
+    The page confirms that this hospital released it and whether it still
+    stands. It shows no results.
+  {% else %}
+    This copy carries no verification code. Ask the laboratory for a
+    replacement before relying on it outside the hospital.
+  {% endif %}
+</footer>
+
+</body>
+</html>

@@ -20,7 +20,17 @@ Restart the backend afterwards; settings are read at boot.
 
 ---
 
-## Where this stands after milestone 6e
+## Where this stands after milestone 7c-2 (6 December 2026)
+
+Milestone 7 so far (the laboratory: 7a, 7b, 7c-1 and 7c-2) adds **no new account and no new key**. Labels and certificates are rendered by WeasyPrint on our own server, and critical-result alerts go through Curavia's own `alerts` app.
+
+**The next account that matters is Cloudflare R2, before 7d (radiology).** That is the first slice that stores uploaded files: films and scans. Until R2 is set, uploads go to the fake storage adapter, which is fine for development and must never reach a real hospital.
+
+**`FIELD_ENCRYPTION_MASTER_KEY` is still not used by anything.** This page said encryption at rest would arrive "with the laboratory module". The laboratory has shipped without it, so it now stands as a debt in `06-whats-left.md`. Generate the key when that work is scheduled, not before.
+
+**Local development uses no outside account at all.** `backend/devserver.py` pins the database and Redis to the local Docker containers (ports 55432 and 56379). A hosted URL left in `.env` therefore cannot be written to by accident.
+
+### Earlier: after milestone 6e
 
 Milestone 6 adds **no new third-party account**. Consultation notes, signing
 and amendments need nothing outside Curavia.
@@ -67,7 +77,7 @@ page); there is nothing to sign up for.
 | **Neon** | Hosted PostgreSQL | Free tier | milestone 9 | ☐ |
 | **Render** | Hosting | Free tier | milestone 9 | ☐ |
 | **Upstash** | Redis for sockets and jobs | Free tier | milestone 9 | ☐ |
-| **Cloudflare R2** | Private medical file storage | Free tier (10 GB) | milestone 7 | ☐ |
+| **Cloudflare R2** | Private medical file storage | Free tier (10 GB) | **7d, radiology**. The next one needed | ☐ |
 | **Sentry** | Error tracking | Free tier | milestone 9 | ☐ |
 | **UptimeRobot** | "Is the site up?" | Free | milestone 9 | ☐ |
 | **LiveKit** | Video consultations | Free tier | milestone 13 | ☐ |
@@ -286,8 +296,8 @@ python -c "import secrets; print(secrets.token_urlsafe(64))"
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-→ `FIELD_ENCRYPTION_MASTER_KEY` (milestone 6, for HIV status and psychiatric
-notes)
+→ `FIELD_ENCRYPTION_MASTER_KEY` (for HIV status and psychiatric notes). Nothing
+reads it yet: encryption at rest is a debt in `06-whats-left.md`.
 
 **Keep the encryption key somewhere other than the server.** If it is lost,
 the fields encrypted with it cannot be read by anybody, including you. A

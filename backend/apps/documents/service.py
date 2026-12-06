@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
@@ -387,6 +388,25 @@ def masked_name(full_name: str) -> str:
     return f"{parts[0]} {parts[-1][0]}."
 
 
+def public_verify_url(token: str) -> str:
+    """
+    The address printed on paper, built without a request.
+
+    ``views._verify_url`` answers the same question for a page that has a
+    request to fall back on. This one is for the things rendered away from
+    one - a PDF produced in a background job, or a laboratory report - and
+    so it insists on ``PUBLIC_URL``, which is configured precisely because a
+    Host header a caller controls must never decide what is printed on a
+    hospital's document.
+    """
+    from django.urls import reverse
+
+    base = str(settings.CURAVIA.get("PUBLIC_URL", "")).rstrip("/")
+    if not base or not token:
+        return ""
+    return f"{base}{reverse('documents:verify', args=[token])}"
+
+
 def verify(token: str) -> dict[str, Any] | None:
     """
     What the public page is allowed to say.
@@ -453,6 +473,7 @@ __all__ = [
     "draft_document",
     "issue",
     "masked_name",
+    "public_verify_url",
     "record_verification",
     "revoke",
     "signature_for",

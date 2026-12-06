@@ -378,6 +378,17 @@ export class LabWorklistApi {
     });
   }
 
+  /**
+   * The released report, as a PDF on A4.
+   *
+   * Only for a released report: an unreleased one answers 409, because a
+   * printout of unchecked numbers is indistinguishable from a real report
+   * the moment it leaves the building. Every fetch counts as a copy.
+   */
+  reportPdf(requestId: string): Promise<Blob> {
+    return this.client.blob(`/lab/requests/${requestId}/report.pdf`);
+  }
+
   /** Every result this patient has, newest first, grouped by test. */
   resultsFor(patientId: string): Promise<ResultForm[]> {
     return this.client.get<ResultForm[]>(`/lab/patients/${patientId}/results/`);

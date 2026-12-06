@@ -3,7 +3,7 @@
 This is the part that has to be *provable*, not claimed. Three questions to answer:
 
 1. How do we guarantee Hospital A can never see Hospital B's data?
-2. How does each of 17 roles see exactly the right rows, columns and menus?
+2. How does each of the 18 hospital roles (`permissions-matrix.yml` lists them) see exactly the right rows, columns and menus?
 3. How do we prove afterwards who looked at what?
 
 ---
@@ -223,3 +223,22 @@ class AuditEvent(models.Model):
 | Drafts | every long form autosaves locally and server-side, so a power cut does not lose a consultation note |
 | Compliance docs | NDPA 2023 roles (hospital = controller, Curavia = processor), a DPA template, consent records, retention settings, patient access/export/deletion requests with deadlines, a 72-hour breach-response runbook, `SECURITY.md` |
 | Disclaimers | synthetic demo data; not a certified medical device; decision support is informational — on the site, in the app and in the README |
+
+---
+
+## 6. As built, 6 December 2026
+
+What is real today, and what this document promises that is not built yet. Each gap is listed with its owner in `06-whats-left.md`.
+
+| Promise | Today |
+|---|---|
+| Layer 1: the manager refuses an unscoped query | **Built.** `apps/core/tenancy.py`. `scripts/check-cross-tenant-allowlist.sh` holds the escape hatch to the allowlist. |
+| Layer 2: the scope is set at the edge | **Built** for HTTP, WebSocket (the journey and laboratory consumers) and Celery. The subdomain source is not built. |
+| Layer 3: Postgres row-level security | **Built and switched off.** `CURAVIA_ENABLE_RLS=false` until the two database roles exist on Neon (ADR 0002, milestone 9). |
+| Layer 4: the attack suite | **Built.** `backend/tests/isolation`. It runs first in CI. |
+| Permission codes, `django-rules` predicates and field masking | **Built.** The matrix covers 18 roles, and the tests are generated from it. |
+| Break the glass, support access grants | **Models and rules built** (`EmergencyAccessGrant`, `SupportAccessGrant`). The platform console that issues support grants is milestone 12. |
+| Audit log, hash-chained, with views logged | **Built.** `verify_audit_chain` works, and a nightly anchor runs in `apps/core/tasks.py`. **No screen yet:** `/audit` shows "not built", planned for milestone 12. |
+| **Staff MFA (TOTP) required** | **Partly built.** Sign-in challenges anyone who has enrolled an authenticator. But **there is no enrolment screen, and nothing blocks a member of staff who has not enrolled.** They get a full session, with a warning banner, and the group dashboard counts them. It must be enforced before any real patient: see `06-whats-left.md`. |
+| Application-level encryption of sensitive fields | **Not built.** `is_sensitive` notes are withheld without `clinical.sensitive.view`, and reads are audited. But `EncryptedTextField` and the envelope keys do not exist yet. |
+| Private files behind signed URLs | **The interface is built:** `FileStorage.signed_url`, with a 300-second TTL. Only the fake adapter exists. The R2 adapter arrives with radiology (7d), the first slice that stores uploads. |

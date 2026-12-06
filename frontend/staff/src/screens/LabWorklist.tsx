@@ -916,6 +916,22 @@ function ResultDialog({
       .finally(() => setBusy(false));
   };
 
+  /**
+   * Open the released report in a tab, where the print dialogue is the
+   * browser's own.
+   *
+   * Only offered once the report is released: the server answers 409 for
+   * anything else, and a button that is there to be refused teaches the
+   * ward that the laboratory's screens are unreliable rather than that an
+   * unchecked report is not a report.
+   */
+  const print = () => {
+    setBusy(true);
+    void openReport(row.id)
+      .catch((exc: unknown) => onError(messageFrom(exc)))
+      .finally(() => setBusy(false));
+  };
+
   const saveAmendment = () => {
     // Only what differs from what is on the report. The server skips
     // unchanged values too, but asking it to version "180 became 180" and
@@ -954,6 +970,7 @@ function ResultDialog({
   const overridable = form?.self_verification.override_available ?? false;
   const mayPressRelease = (form?.may_verify ?? false) && (!blocked || (overridable && confirmSelf));
   const editable = amending || (form?.may_enter ?? false);
+  const released = Boolean(form?.verification.verified_at);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 sm:items-center sm:p-6">
@@ -1144,6 +1161,11 @@ function ResultDialog({
               {form.may_verify && (
                 <Button variant="primary" onClick={release} disabled={busy || !mayPressRelease}>
                   {busy ? "Releasing…" : "Release report"}
+                </Button>
+              )}
+              {released && !amending && (
+                <Button variant="secondary" onClick={print} disabled={busy}>
+                  {busy ? "Opening…" : "Print report"}
                 </Button>
               )}
               {form.may_amend && !amending && (
@@ -1392,6 +1414,14 @@ function RejectDialog({
  * that was just opened, and holding it forever leaks the PDF — which carries
  * a patient's name — into the tab's memory for as long as the app is open.
  */
+/** The released report, opened the same way and revoked on the same timer. */
+async function openReport(requestId: string): Promise<void> {
+  const blob = await lab.reportPdf(requestId);
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener");
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 async function openLabels(accessions: string[]): Promise<void> {
   const blob = await lab.labels(accessions);
   const url = URL.createObjectURL(blob);

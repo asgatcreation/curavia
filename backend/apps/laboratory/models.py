@@ -879,6 +879,27 @@ class LabRequest(BranchScoped):
     #: is no longer the current one.
     amendment_count = models.PositiveSmallIntegerField(default=0)
 
+    #: The paper. Issued by the release, in ``apps.documents``, because a
+    #: report that leaves the building is the same problem as a sick note: it
+    #: needs a reference somebody can read aloud, a QR code an employer or a
+    #: second hospital can check, and a public page that confirms this
+    #: hospital issued it without giving up one number.
+    #:
+    #: An amendment revokes this one and issues another, so a ward holding
+    #: the old printout can scan it and be told the copy in their hand has
+    #: been superseded. That is the only honest way to reach somebody who is
+    #: holding paper.
+    report = models.ForeignKey(
+        "documents.Document",
+        on_delete=models.SET_NULL,
+        related_name="lab_requests",
+        null=True,
+        blank=True,
+    )
+    #: Counted like a label's. A report printed fourteen times is a report
+    #: somebody cannot find, which is a workflow problem worth seeing.
+    report_print_count = models.PositiveSmallIntegerField(default=0)
+
     class Meta(BranchScoped.Meta):
         verbose_name = _("laboratory request")
         ordering = ("due_at",)

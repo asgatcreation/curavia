@@ -133,14 +133,48 @@ Counts, money, bed occupancy and alerts — nothing that identifies a person,
 not even in a tooltip. The permission matrix enforces this separately; the
 screen simply has nothing to leak.
 
-## What is deliberately not here yet
+## What was deliberately not here at milestone 3
 
-- **Login, MFA and the account screens.** They exist in the API and are
-  tested; they get their designed screens at milestone 4 with the real session.
-- **The patient portal.** It shares the token file and the primitives, and is
-  built at milestone 11.
-- **Offline behaviour and the printed documents** (receipts, result slips,
-  prescriptions) — milestone 8 and milestone 10.
+- **Login, MFA and the account screens.** They existed in the API and were tested, and got their designed screens at milestone 4 with the real session. *Since then:* sign-in, sign-up, email verification, accepting an invitation and the MFA code step are all built. **Enrolling an authenticator is not built yet** (see below).
+- **The patient portal.** It shares the token file and the primitives. It is built at **milestone 13**, not 11 as first written here.
+- **Offline behaviour and the printed documents** (receipts, result slips, prescriptions). *Since then:* consent forms, sick notes and fitness certificates are QR-verifiable PDFs (6e), and so are 50 × 25 mm lab labels (7b). Result reports come in 7c-3, receipts in 8. Offline mode is Phase D.
+
+## Where every screen stands — 6 December 2026
+
+The look agreed here held. Everything below uses the same token file, `frontend/shared/src/ui/tokens.css`:
+- teal brand (`oklch … 180`), warm-navy dark mode, colour-blind-safe status colours that always carry a word;
+- the fixed `PatientBanner`;
+- the 2.75 rem touch floor;
+- a three-state theme control;
+- a monospace face for numbers.
+
+The shell is a sidebar on desktop and a bottom tab bar on a phone. Menu items appear only when the role has the permission (`needs:` in `AppShell.tsx`). Routes a role can be sent to that do not exist yet show an honest "not built yet" page (`screens/planned.ts`): radiology, inventory, billing, accounts and the audit log.
+
+| Screen | Route | Data | Built in |
+|---|---|---|---|
+| Marketing home | `:8010/` | Django template | 3 |
+| Sign in, sign up, verify email, accept invitation | `/sign-in` … | real | 4 |
+| Setup wizard (profile, branches, departments, wards, services, payers, staff) | `/setup` | real | 4b |
+| Staff and roles, Import data | `/staff`, `/import` | real | 4c, 4d |
+| Group dashboard | `/group` | real | 4e |
+| **Front desk** | `/` | **mixed.** Search and registration are real; **the waiting list and balances are `DEMO_WAITING`** | 3, 5a |
+| Register patient, patient record | `/register-patient`, `/patients/$patientId` | real | 5a, 5b |
+| Appointments, Reminders | `/appointments`, `/reminders` | real | 5c, 5e |
+| Journey board, waiting-room TV | `/journey`, `/display/$token` | real, live over WebSockets | 5d |
+| Triage | `/triage` | real | 6a |
+| Consultation | `/consultation` | real: notes, diagnoses, orders, referrals, consent | 6b–6e |
+| Ward | `/ward` | real: task list and handover | 6f |
+| Lab catalogue | `/lab-catalogue` | real | 7a |
+| Lab worklist | `/laboratory` | real and live: collect, receive, enter, check, release, amend | 7b–7c-2 |
+| **Pharmacy** | `/pharmacy` | **all `DEMO_PHARMACY`**: the milestone 3 mock, rewired in 7f | 3 |
+| Patient portal | `:5174` | stub of three files | 13 |
+
+**Things a visitor will notice that are not finished:**
+1. A warning banner for any member of staff without two-factor authentication, because the enrolment screen is not built.
+2. **No alert bell in the top bar**, although critical-result alerts are raised.
+3. Front desk and Pharmacy show demo patients that do not match the real records on the other screens.
+
+All three are in the debts list in `06-whats-left.md`.
 
 ## What I need from you
 

@@ -158,6 +158,7 @@ def verify(
     actor,
     note: str = "",
     allow_self: bool = False,
+    membership=None,
     now=None,
 ) -> LabRequest:
     """
@@ -168,6 +169,11 @@ def verify(
     supervisor is refused exactly as though it had not been passed. The
     screen offers the override because the exception told it to, not because
     it decided to.
+
+    ``membership`` is the releaser's, and only decides what prints under
+    their name on the report - the qualifications and the council
+    registration number. A supervisor whose profile is incomplete still
+    releases the report; it simply prints their name alone.
     """
     if request.status == RequestStatus.VERIFIED:
         raise VerificationError("That report has already been released.")
@@ -211,6 +217,7 @@ def verify(
     request.verification_note = note.strip()[:300]
     request.self_verified = single_handed
     request.self_verified_reason = SINGLE_HANDED if single_handed else ""
+    request.report = _issue_report(request, actor=actor, membership=membership)
     request.updated_by = actor
     request.save(
         update_fields=[
@@ -220,6 +227,7 @@ def verify(
             "verification_note",
             "self_verified",
             "self_verified_reason",
+            "report",
             "updated_by",
             "updated_at",
         ]
@@ -270,6 +278,84 @@ def _missing_analytes(request: LabRequest) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# The paper
+# ---------------------------------------------------------------------------
+
+
+REPORT_TEMPLATE = "lab_report"
+
+
+def _report_content(request: LabRequest) -> dict:
+    """
+    What the public verification page is allowed to know.
+
+    Four facts, and not one result. Somebody scanning the code on a report
+    may be an employer who asked to see it, and the page's job is to say
+    that this hospital released this report on this date - nothing about
+    what it found.
+    """
+    sample = request.sample
+    collected = timezone.localtime(sample.collected_at) if sample else None
+    return {
+        "panel": request.panel.name,
+        "accession": sample.accession if sample else "",
+        "collected_on": collected.strftime("%d %B %Y") if collected else "",
+        "version": str(request.amendment_count + 1),
+    }
+
+
+def _issue_report(request: LabRequest, *, actor, membership=None):
+    """
+    Issue the document the report is printed from.
+
+    Done here rather than when somebody presses Print, because the reference
+    and the QR code belong to the act of releasing. A report printed twice
+    is the same report, and two printings that carried two references would
+    be two pieces of paper a ward could not reconcile.
+
+    A failure to issue must not stop a release. The results are checked and
+    the doctor is waiting; a missing reference is a printing problem, which
+    the view reports when somebody asks for the PDF. Same reasoning as
+    ``worklist.advance_order``.
+    """
+    from apps.documents import service as documents
+
+    try:
+        document = documents.draft_document(
+            patient=request.patient,
+            template_key=REPORT_TEMPLATE,
+            actor=actor,
+            branch=request.branch,
+            encounter=request.encounter,
+            content=_report_content(request),
+        )
+        return documents.issue(document=document, actor=actor, membership=membership)
+    except Exception:
+        logger.exception("could not issue the report document for lab request %s", request.pk)
+        return None
+
+
+def _reissue_report(request: LabRequest, *, reason: str, actor, membership=None):
+    """
+    Revoke the printed report and issue its replacement.
+
+    The old row and its token stay, so a ward that scans the code on the
+    printout in their hand is told it has been superseded. That is the only
+    way to reach somebody holding paper, and it is why an amendment does not
+    simply rewrite the document.
+    """
+    from apps.documents import service as documents
+
+    previous = request.report
+    if previous is not None and previous.is_issued:
+        try:
+            documents.revoke(document=previous, reason=reason, actor=actor)
+        except Exception:
+            logger.exception("could not revoke the report document for %s", request.pk)
+    return _issue_report(request, actor=actor, membership=membership)
+
+
+# ---------------------------------------------------------------------------
 # Amending
 # ---------------------------------------------------------------------------
 
@@ -281,6 +367,7 @@ def amend(
     values: dict,
     reason: str,
     actor,
+    membership=None,
     now=None,
 ) -> list[Result]:
     """
@@ -374,12 +461,18 @@ def amend(
     request.amendment_count += 1
     request.verified_at = now
     request.verified_by = actor
+    # Order matters: the count is already up, so the replacement document
+    # carries the new version number and the revoked one keeps the old.
+    request.report = _reissue_report(
+        request, reason=f"Amended: {reason}", actor=actor, membership=membership
+    )
     request.updated_by = actor
     request.save(
         update_fields=[
             "amendment_count",
             "verified_at",
             "verified_by",
+            "report",
             "updated_by",
             "updated_at",
         ]

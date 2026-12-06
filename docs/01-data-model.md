@@ -207,3 +207,30 @@ Implemented as an `EncryptedTextField` using envelope encryption: a per-Organisa
 - **No generic "EAV" / custom-fields table.** Specialty templates (dental chart, eye exam) store their structured answers in a validated `JSONField` against a versioned template definition — type-safe at the edge, queryable with Postgres JSON operators, without turning the schema into a free-for-all.
 - **No DICOM/PACS tables.** Phase D. For now imaging is files + a report.
 - **No `quantity` column on stock.** On purpose. See idea 3.
+
+---
+
+## 7. As built — 6 December 2026
+
+Sections 1–6 are the design from milestone 1. This section shows what exists in `backend/apps/` today and where it differs from that design, so this document can be trusted again. **The five ideas in §1 all hold in the code.** The changes are in names and in where things live.
+
+| Area | Designed as | Built as (app · models) | Why it differs |
+|---|---|---|---|
+| Platform | `Plan`, `Subscription`, `VerificationApplication` + `VerificationDocument`, tickets, grants… | `platformadmin` · `Plan`, `Subscription`, `VerificationApplication`, `VerificationDocument` | Only the models. The console, tickets and announcements are milestone 12. |
+| Hierarchy | `Organisation`, `Branch`, `Department`, `Ward → Room → Bed` | `core` · `Group`, `Organisation`, `Branch`, `Department`, `Bed` | **A ward is a `Department` with `kind=WARD`**, not a model of its own: it already has everything a department has. There is no `Room` yet; it comes with the milestone 10 bed board. |
+| Access grants | `EmergencyAccessGrant`, `SupportAccessGrant` | `core` · same names | — |
+| Identity | `User`, `StaffMembership`, `Role`, `RolePermission`, `Invitation`, `MFADevice`, `LoginSession` | `accounts` · `User`, `Role`, `PlatformRole`, `StaffMembership`, `Invitation`, `UserSession` | Permission codes live on `Role`. MFA devices are allauth's own `Authenticator`. Platform roles are separate from hospital roles. |
+| Services and prices | `ServiceCatalogItem`, `Payer`, `PriceList` + `PriceListItem` | `catalogue` · `ServiceCategory`, `Service`, `Payer`, `Price` | **One `Price` row per service × payer**, in place of a price-list header. The setup wizard (`onboarding`, which has no models of its own) builds it. |
+| Patients | `Patient`, `PatientIdentifier`, `PatientMergeRecord`, `Allergy`, `NextOfKin`, `Condition`, `Consent`, `PatientDocument` | `patients` · `Patient`, `PatientIdentifier`, `NextOfKin`, `Allergy`, `PatientMerge`, `MedicalRecordCounter` | The problem list is `clinical.Problem`. Consent is `documents.Consent`. |
+| Scheduling | `Clinic`, `DoctorSchedule`, `ScheduleException`, `AppointmentSlot`, `Appointment`, `QueueTicket`, `ReminderJob`, `NoShowRecord` | `scheduling` · all of those except `AppointmentSlot`, plus `QueueCounter` | Slots are computed from the schedule rather than stored. |
+| The spine | `Encounter`, `JourneyEvent`, `DisplayScreen` | **`journey`** · `Stage`, `Encounter`, `JourneyEvent`, `DisplayScreen` | The Encounter lives with the journey board, which is its main reader. |
+| Clinical | `TriageAssessment`, `VitalsObservation`, `NursingNote`, `ClinicalNote`, `Diagnosis`, `Condition`, `NoteDraft` | `clinical` · `TriageAssessment`, `Observation`, `NursingNote`, `ClinicalNote`, `Diagnosis`, `Problem` | **There is no `NoteDraft`.** An unsigned `ClinicalNote` *is* the draft, and autosave overwrites it until it is signed. |
+| Nurse tasks | `CarePlanTask` (milestone 10) | `nursing` · `NursingTask`, `Handover` | The ward task list and shift handover arrived early, at 6f. |
+| Orders | `Order` with subtypes `LabOrder`, `ImagingOrder`, `Prescription`, `ProcedureOrder`, `AdmissionOrder`; `Referral` | `orders` · `Order` (one table with `kind`), `Referral` | One table with a kind. Each department hangs its own detail off the order: for example `laboratory.LabRequest` is one-to-one with `Order`. |
+| Documents | `ClinicalDocument` (QR-verifiable PDFs) | `documents` · `Document`, `Consent` | — |
+| Laboratory | `TestCatalogItem` + `TestPanel`, `ReferenceRange`, `LabOrderItem`, `Sample`, **`LabResult`, `ResultVerification`, `CriticalResultAlert`**, `ExternalLabSendOut`, `QCLogEntry` | `laboratory` · `LabPanel`, `Analyte`, `ReferenceRange`, `Sample`, `AccessionCounter`, `LabRequest`, **`Result`, `ResultVersion`** | **Verification and release are states of the `LabRequest`** (the report), not a table of their own. `self_verified_reason` records a single-handed release. **Amendments** copy the old value into `ResultVersion`. **Critical alerts** are rows of the general `alerts.Alert`. `LabPanel.is_send_out` already exists; the send-out record and the QC log come in 7c-3b and 7c-3c. **The printed report is a `documents.Document`**, pointed at by `LabRequest.report`: an amendment revokes it and issues a replacement, so a scan of the old printout says it has been superseded. |
+| Alerts | `CriticalResultAlert`, later `Notification` | `alerts` · `Alert` (with `AlertKind`, `AlertSeverity`) | General, because the critical result is the first alert, not the last. At most one *open* alert per recipient, kind and subject, enforced by a partial unique index (`alert_one_open_per_subject`). |
+| Sensitive fields (§5) | `EncryptedTextField` with envelope keys | **not built** | `ClinicalNote.is_sensitive` withholds the note without `clinical.sensitive.view`, and every read is audited. Encryption at rest is still owed; see `06-whats-left.md`. |
+| Radiology, pharmacy, inventory, billing, wards, maternity, theatre, HR, accounts, messaging, telemedicine, reporting | as §3 | not built | Milestones 7d onward, in the order in `06-whats-left.md`. |
+
+When a module is built, add its row here, with any difference and the reason for it.

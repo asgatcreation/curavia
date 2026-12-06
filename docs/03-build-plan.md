@@ -1,5 +1,9 @@
 # Build plan
 
+> **Status, 6 December 2026:** milestones 1–6 are done, and so are 7a, 7b, 7c-1, 7c-2 and 7c-3a. Next is **7c-3b**.
+> This file says what the whole project is. [`06-whats-left.md`](06-whats-left.md) has the detail of every remaining slice and the debts found along the way.
+> The layout below is the target. Apps that exist today: `core`, `accounts`, `platformadmin`, `patients`, `scheduling`, `journey`, `clinical`, `nursing`, `orders`, `documents`, `catalogue`, `onboarding`, `laboratory`, `alerts`, `marketing`. Some ended up with different names from the plan; `01-data-model.md` §7 maps them.
+
 Each milestone is a **vertical slice that works end to end** — you can click through it in a browser when it is done. Every milestone ends with: tests green, CI green, checked at phone / tablet / desktop widths, checked in dark mode, browser console clean, committed and pushed. I will not tell you a milestone is done without doing those checks.
 
 ---
@@ -33,7 +37,7 @@ curavia/
 │   ├── staff/                   React + Vite SPA
 │   ├── portal/                  React + Vite PWA
 │   └── shared/                  UI kit, API client, types generated from OpenAPI
-├── infra/                       Dockerfile, docker-compose.yml, render.yaml, fly.toml (ready for the later move)
+├── infra/                       Dockerfile, Procfile, docker-compose.yml today; render.yaml and fly.toml at milestone 9
 ├── docs/                        these documents, ADRs, permissions-matrix.yml, diagrams
 ├── .github/workflows/ci.yml
 ├── .env.example                 empty placeholders only
@@ -97,7 +101,9 @@ Built in six slices, each working end to end before the next one starts:
 * **7b — the lab worklist, samples and barcode labels** ✓ done. A signed order appears on the laboratory's screen by itself. The collection list is per patient, not per test, and says how many tubes to draw: tests that share a specimen share a tube, so a full blood count and a PCV are one purple top, not two. Accession numbers (`L26-000147`) are allocated under a lock when the blood is drawn — never before, because a label printed early is a label on the wrong tube. Labels are Code 128 plus a small QR, rendered as a PDF at exactly 50 × 25 mm so a barcode is never scaled by a browser into one that will not scan. Rejection takes a reason from a fixed list, puts the tests back on the collection list with a count so the next nurse knows it is a second attempt, and flags a wrong-patient tube as a safety event rather than a redraw. Receiving is the laboratory's own permission, separate from collecting, so a ward cannot close its own loop. The board reads as one pipeline — to collect, on the way, at the laboratory — where a tube is in exactly one place at a time, while "past due" spans every open test including the ones still in a corridor. Lab staff land on it when they sign in.
 * **7c-1 — results, flagging and the critical alert** ✓ done. A value per analyte, judged once against the band that fits *this* patient, with the band copied onto the row so a later catalogue correction cannot re-flag a report somebody has already acted on. A critical value addresses the ordering doctor by name before any supervisor has checked it — which is how a laboratory actually works, and the alert says so — once, never twice, enforced by a partial unique index rather than by a check the next caller can forget. A half-entered panel stays on the bench: the request only moves on when every active analyte has a value. Ships the `alerts` app, which is general because the critical result is the first of these and not the last.
 * **7c-2 — verification, release and amendment as versions** ✓ done. Releasing a report is a different act by a different person from entering it, and one person may not do both: blocked by default, overridable only where nobody else at that branch holds the verify permission, and the override recorded on the report itself rather than buried in a log. A supervisor forty kilometres away is not a second pair of eyes; a group manager who can open any branch is. Releasing finishes the doctor's order, and a report with a gap in it is not released at all. After release a number is never edited — an amendment copies the superseded value, its band and its reason into an append-only version table, and always tells the ordering doctor, whatever the new value is, because they may have prescribed against the old one. The worklist grows a "to check" lane, because a typed-up report is waiting on somebody who is not standing at a bench.
-* **7c-3 — the result report, send-outs and the QC log.** The report as a PDF a ward can print and a patient can be handed, referred tests sent to an outside laboratory and their results brought back in, and the quality-control log the bench runs each morning.
+* **7c-3a — the result report** ✓ done. The released report as A4 a ward can print and a patient can carry to a second hospital. It is a real `Document`, not a PDF conjured on demand, which is what gives it a reference, a QR code, a public page that confirms it without showing a single result, and a way to be withdrawn. An amendment revokes the old document and issues another, so somebody holding version 1 on paper can scan it and be told the copy in their hand has been superseded — the only route there is to a person holding paper. Every band printed is the one copied onto the result row when the value was judged, every age is the age at the sample, and abnormal survives a monochrome printer: a flag letter in its own column and, for a critical value, the word spelled out. There is no draft PDF; an unreleased request answers 409. A blank laboratory report cannot be hand-drafted by a clinician, and every copy printed is counted and audited.
+* **7c-3b — send-outs.** Referred tests sent to an outside laboratory, their own lane on the worklist, results brought back in and judged against whichever bands apply, still verified and still alerting, with the turnaround chased.
+* **7c-3c — the QC log.** Control material with lot, expiry and a target mean and SD; Westgard 1-3s and 2-2s; a failed control blocks entry on that analyser until it is resolved, and the worklist says so.
 * **7d — radiology.** Orders, modality scheduling, reports with sign-and-lock, private file uploads behind signed URLs.
 * **7e — inventory and the stock ledger.** Before pharmacy dispensing, because dispensing moves stock and only one place may own the quantity.
 * **7f — the live prescription queue and the safety checks.** The showpiece.
@@ -169,18 +175,29 @@ Three of these shape decisions I am making **now**, so they stay possible later:
 
 CI on every push: ruff, mypy, eslint, tsc, pytest, vitest, Playwright, frontend build. A badge in the README.
 
+**As built (6 December 2026):**
+- **Backend — strong.** Unit, permissions-matrix, tenant-isolation and schema tests: 901 test functions.
+- **CI runs five jobs:** `backend-lint`, `cross-tenant-guard`, `backend-tests`, `frontend` (eslint, tsc, build) and `docker`.
+- **Frontend — thin.** There is one vitest file (`staff/src/status.test.ts`).
+- **Not started:** no Playwright, no axe and no load test yet.
+
+The Playwright patient-journey run is the gap that matters most. It belongs with milestone 9, when the "follow a patient" walkthrough exists to drive it. See the debts in `06-whats-left.md`.
+
 ---
 
 ## What I need from you, and when
 
-| When | What |
-|---|---|
-| **Now** | The four answers in `00-decisions.md` §5 (name, hosting, marketing-site change, scope priorities) |
-| Before milestone 2 ends | An empty **public** repo at github.com/new, named after the chosen name. Nothing else — no README, no licence, no .gitignore. Then tell me and I add the remote and push. |
-| Before milestone 2 ends | A **Neon** account and a connection string, which you put in `.env` yourself. I will give you click-by-click instructions. |
-| Before milestone 5 | **Brevo** (email) and **Termii** (SMS) API keys |
-| Before milestone 8 | **Paystack test** keys |
-| Before milestone 9 | A **Render** account (free tier), an **UptimeRobot** account, **Upstash** Redis, **Cloudflare R2**, **Sentry** |
-| Before milestone 13 | A **LiveKit Cloud** account |
+| When | What | Status |
+|---|---|---|
+| Milestone 1 | The four answers in `00-decisions.md` §5 (name, hosting, marketing-site change, scope priorities) | ✓ done |
+| Milestone 2 | An empty **public** repo named `curavia` | ✓ done (`asgatcreation/curavia`) |
+| Milestone 2 | A **Neon** account and connection string | Not needed until milestone 9. Local development runs on the Docker containers, and `devserver.py` pins it to them. |
+| Before 7d | **Cloudflare R2** (private file storage) | open. Radiology is the first slice that stores uploads. |
+| Optional, any time | **Brevo** (email) and **Termii** (SMS) keys | open. Reminders queue and send nothing until they are set; the screen says so. |
+| Before milestone 8 | **Paystack test** keys | open |
+| Before milestone 9 | **Render**, **UptimeRobot**, **Upstash**, **Sentry**, plus **Neon** and the two database roles for RLS | open |
+| Before milestone 13 | A **LiveKit Cloud** account | open |
+
+Click-by-click setup for each one is in `05-accounts-and-keys.md`.
 
 For every one of these I will tell you exactly what to click and what to paste where. **I will never create an account, and I will never see or print your keys.**
